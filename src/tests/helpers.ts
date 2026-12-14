@@ -31,10 +31,51 @@ export interface StoredLinkedClient {
   claimed_at: Date;
 }
 
+export interface StoredPlayerProfileV3 {
+  fpixel_uuid: string;
+  rank_id: string;
+  rank_weight: number;
+  coins: number;
+  level: number;
+  experience: number;
+  stats_json: string;
+  source_checksum: string;
+}
+
+export interface StoredPlayerInventoryV3 {
+  fpixel_uuid: string;
+  source_legacy_uuid: string;
+  source_client_type: "java" | "bedrock";
+  data_version: number;
+  inventory_json: string;
+  armor_json: string;
+  offhand_json: string | null;
+  ender_chest_json: string;
+  xp_level: number;
+  xp_progress: number;
+  health: number;
+  food_level: number;
+  source_checksum: string;
+}
+
+export interface StoredVaultItem {
+  id: string;
+  fpixel_uuid: string;
+  idempotency_key: string;
+  source_client_type: "java" | "bedrock";
+  source_legacy_uuid: string;
+  container_type: "survival_inventory" | "ender_chest" | "player_world";
+  data_version: number;
+  items_json: string;
+}
+
 export class InMemoryDatabase implements DatabasePool {
   public accounts: StoredAccount[] = [];
   public preferences: StoredPreferences[] = [];
   public linkedClients: StoredLinkedClient[] = [];
+  public profilesV3 = new Map<string, StoredPlayerProfileV3>();
+  public inventoriesV3 = new Map<string, StoredPlayerInventoryV3>();
+  public vaultItems: StoredVaultItem[] = [];
   public appliedMigrations = new Map<string, string>();
   public executedStatements: string[] = [];
 
@@ -124,6 +165,29 @@ export class InMemoryDatabase implements DatabasePool {
       return [hit.slice(0, 1) as unknown as T[], []];
     }
 
+    if (
+      normalized.startsWith(
+        "SELECT id, fpixel_uuid, client_type, legacy_uuid, external_username FROM linked_clients ORDER BY claimed_at ASC, id ASC",
+      )
+    ) {
+      const sorted = [...this.linkedClients].sort(
+        (a, b) => a.claimed_at.getTime() - b.claimed_at.getTime() || a.id.localeCompare(b.id),
+      );
+      return [sorted as unknown as T[], []];
+    }
+
+    if (normalized.startsWith("SELECT source_checksum FROM player_profiles_v3 WHERE fpixel_uuid = ?")) {
+      const [uuid] = params as [string];
+      const hit = this.profilesV3.get(uuid);
+      return [(hit ? [{ source_checksum: hit.source_checksum }] : []) as unknown as T[], []];
+    }
+
+    if (normalized.startsWith("SELECT source_checksum FROM player_inventories_v3 WHERE fpixel_uuid = ?")) {
+      const [uuid] = params as [string];
+      const hit = this.inventoriesV3.get(uuid);
+      return [(hit ? [{ source_checksum: hit.source_checksum }] : []) as unknown as T[], []];
+    }
+
     return [[] as unknown as T[], []];
   }
 
@@ -208,6 +272,105 @@ export class InMemoryDatabase implements DatabasePool {
         external_username,
         legacy_source,
         claimed_at,
+      });
+    } else if (normalized.startsWith("INSERT INTO player_profiles_v3")) {
+      const [
+        fpixel_uuid,
+        rank_id,
+        rank_weight,
+        coins,
+        level,
+        experience,
+        stats_json,
+        source_checksum,
+      ] = params as [string, string, number, number, number, number, string, string];
+      this.profilesV3.set(fpixel_uuid, {
+        fpixel_uuid,
+        rank_id,
+        rank_weight,
+        coins,
+        level,
+        experience,
+        stats_json,
+        source_checksum,
+      });
+    } else if (normalized.startsWith("INSERT INTO player_inventories_v3")) {
+      const [
+        fpixel_uuid,
+        source_legacy_uuid,
+        source_client_type,
+        data_version,
+        inventory_json,
+        armor_json,
+        offhand_json,
+        ender_chest_json,
+        xp_level,
+        xp_progress,
+        health,
+        food_level,
+        source_checksum,
+      ] = params as [
+        string,
+        string,
+        "java" | "bedrock",
+        number,
+        string,
+        string,
+        string | null,
+        string,
+        number,
+        number,
+        number,
+        number,
+        string,
+      ];
+      this.inventoriesV3.set(fpixel_uuid, {
+        fpixel_uuid,
+        source_legacy_uuid,
+        source_client_type,
+        data_version,
+        inventory_json,
+        armor_json,
+        offhand_json,
+        ender_chest_json,
+        xp_level,
+        xp_progress,
+        health,
+        food_level,
+        source_checksum,
+      });
+    } else if (normalized.startsWith("INSERT IGNORE INTO migration_vault_items")) {
+      const [
+        id,
+        fpixel_uuid,
+        idempotency_key,
+        source_client_type,
+        source_legacy_uuid,
+        container_type,
+        data_version,
+        items_json,
+      ] = params as [
+        string,
+        string,
+        string,
+        "java" | "bedrock",
+        string,
+        "survival_inventory" | "ender_chest" | "player_world",
+        number,
+        string,
+      ];
+      if (this.vaultItems.some((v) => v.idempotency_key === idempotency_key)) {
+        return [{ affectedRows: 0 } as ResultSetHeader, []];
+      }
+      this.vaultItems.push({
+        id,
+        fpixel_uuid,
+        idempotency_key,
+        source_client_type,
+        source_legacy_uuid,
+        container_type,
+        data_version,
+        items_json,
       });
     }
 

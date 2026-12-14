@@ -24,6 +24,10 @@ Built cleanly in **TypeScript + Node.js (Fastify)** against **MariaDB**, **Redis
 - **Card 1.7 — v2 Migration & Claim Bridge (`v2-migration/`, `src/v2-migration/`)**:
   - Isolated architecture blueprint in [`v2-migration/MIGRATION_PLAN.md`](./v2-migration/MIGRATION_PLAN.md).
   - Internal API-key protected endpoints `POST /internal/v2/claim` and `POST /internal/v2/claim/bulk` (via `X-Internal-Api-Key`), validated against `LinkedClient` (`v0.1.0`) with strict duplicate-claim prevention (`409 Conflict`).
+- **Card 2.3 — Lossless v2 YAML/NBT Data Migrator & Claim Vault (`v2-migration/cli.ts`, `src/v2-migration/migrator/`)**:
+  - MariaDB tables `player_profiles_v3`, `player_inventories_v3`, and `migration_vault_items` (`migrations/004_create_v2_migration_vault.sql`).
+  - Parsers for `survival_data/*.yml` (SnakeYAML anchors, 41-slot deduplication, Paper 26.3 Data Components), `.yml.bak`, `survival_data_seed`, `imported/*.json`, gzipped binary NBT `world/players/data/*.dat` (`DataVersion: 5023`), `userdata/*.yml`, and `ranks.yml`, with `isLobbyItem()` filtering.
+  - CLI: `npm run migrate:v2 -- --source <path-to-Fpixel2> --dry-run`.
 
 ## Contracts (`fpixel-contracts` v0.1.0)
 
