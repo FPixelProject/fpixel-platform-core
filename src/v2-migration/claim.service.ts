@@ -46,6 +46,43 @@ function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+const UNDASHED_UUID_RE = /^[0-9a-f]{32}$/;
+const FLOODGATE_DASHED_UUID_RE =
+  /^00000000-0000-0000-([0-9a-fA-F]{4})-([0-9a-fA-F]{12})$/;
+const FLOODGATE_UNDASHED_UUID_RE = /^0000000000000000([0-9a-fA-F]{16})$/;
+
+/**
+ * Normalizes a legacy Java UUID (32-hex or dashed -> lowercase hyphenated UUID)
+ * or Bedrock Floodgate UUID / Xbox XUID (-> canonical decimal XUID).
+ */
+export function normalizeLegacyIdentifier(clientType: string, rawLegacyUuid: string): string {
+  const trimmed = rawLegacyUuid.trim();
+  if (clientType === "java") {
+    const lower = trimmed.toLowerCase();
+    if (UNDASHED_UUID_RE.test(lower)) {
+      return `${lower.slice(0, 8)}-${lower.slice(8, 12)}-${lower.slice(12, 16)}-${lower.slice(16, 20)}-${lower.slice(20)}`;
+    }
+    return lower;
+  }
+
+  if (clientType === "bedrock") {
+    const dashedMatch = FLOODGATE_DASHED_UUID_RE.exec(trimmed);
+    const undashedMatch = dashedMatch ? null : FLOODGATE_UNDASHED_UUID_RE.exec(trimmed);
+    const low16Hex = dashedMatch
+      ? `${dashedMatch[1]}${dashedMatch[2]}`
+      : undashedMatch
+        ? undashedMatch[1]
+        : null;
+
+    if (low16Hex !== null) {
+      const xuid = BigInt(`0x${low16Hex}`);
+      return xuid > 0n ? xuid.toString(10) : trimmed;
+    }
+  }
+
+  return trimmed;
+}
+
 export class V2ClaimService {
   constructor(
     private readonly db: DatabasePool,
@@ -59,8 +96,7 @@ export class V2ClaimService {
       typeof rawInput.client_type === "string" ? rawInput.client_type.trim().toLowerCase() : "";
     const rawLegacyUuid =
       typeof rawInput.legacy_uuid === "string" ? rawInput.legacy_uuid.trim() : "";
-    const normalizedLegacyUuid =
-      clientType === "java" ? rawLegacyUuid.toLowerCase() : rawLegacyUuid;
+    const normalizedLegacyUuid = normalizeLegacyIdentifier(clientType, rawLegacyUuid);
     const externalUsername =
       typeof rawInput.external_username === "string" ? rawInput.external_username.trim() : "";
     const legacySource =
