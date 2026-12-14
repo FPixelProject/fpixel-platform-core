@@ -1,0 +1,30 @@
+{
+  "name": "fpixel-platform-core",
+  "version": "0.1.0",
+  "description": "FPixel v3 core account, auth, Yggdrasil session/profile, and user preferences sync API",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "test": "npm run build && node --test dist/tests/*.test.js",
+    "sync:contracts": "node scripts/sync-contracts.mjs"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "^2.0.2",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
+    "dotenv": "^16.4.7",
+    "fastify": "^5.2.0",
+    "ioredis": "^5.6.0",
+    "jose": "^6.0.10",
+    "mysql2": "^3.12.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.0"
+  }
+}

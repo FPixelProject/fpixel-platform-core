@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.fpixel.net/v0.1.0/linked-client.schema.json",
+  "title": "LinkedClient",
+  "description": "Isolated legacy-migration bridge linking a Java or Bedrock identity (e.g. from FPixel v2) to an FPixelAccount.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "link_id",
+    "fpixel_uuid",
+    "client_type",
+    "external_id",
+    "external_username",
+    "legacy_source",
+    "created_at"
+  ],
+  "properties": {
+    "link_id": {
+      "$ref": "./common.schema.json#/$defs/UUID"
+    },
+    "fpixel_uuid": {
+      "$ref": "./common.schema.json#/$defs/UUID"
+    },
+    "client_type": {
+      "type": "string",
+      "enum": ["java", "bedrock"],
+      "description": "Legacy client platform used for account migration."
+    },
+    "external_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Mojang UUID (for java) or Xbox XUID (for bedrock)."
+    },
+    "external_username": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "Legacy username recorded at link/migration time."
+    },
+    "legacy_source": {
+      "type": "string",
+      "enum": ["fpixel_v2", "manual_link"],
+      "description": "Origin of the legacy link."
+    },
+    "created_at": {
+      "$ref": "./common.schema.json#/$defs/IsoDateTime"
+    },
+    "verified_at": {
+      "oneOf": [
+        { "$ref": "./common.schema.json#/$defs/IsoDateTime" },
+        { "type": "null" }
+      ],
+      "description": "Timestamp when ownership of the external client was verified, or null if pending."
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "client_type": { "const": "java" } },
+        "required": ["client_type"]
+      },
+      "then": {
+        "properties": {
+          "external_id": {
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32})$"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": { "client_type": { "const": "bedrock" } },
+        "required": ["client_type"]
+      },
+      "then": {
+        "properties": {
+          "external_id": {
+            "pattern": "^[0-9]{1,20}$"
+          }
+        }
+      }
+    }
+  ]
+}

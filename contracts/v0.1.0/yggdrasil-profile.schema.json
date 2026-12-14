@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.fpixel.net/v0.1.0/yggdrasil-profile.schema.json",
+  "title": "YggdrasilProfile",
+  "description": "FPixel-issued Yggdrasil-compatible profile payload for game session/skin resolution without Mojang coupling.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "properties"
+  ],
+  "properties": {
+    "id": {
+      "$ref": "./common.schema.json#/$defs/CompactUUID",
+      "description": "Hyphen-stripped fpixel_uuid in 32-char lowercase hex."
+    },
+    "name": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 24,
+      "pattern": "^[a-zA-Z0-9_]{3,24}$"
+    },
+    "properties": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/YggdrasilProperty"
+      }
+    },
+    "profileActions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "$defs": {
+    "YggdrasilProperty": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "value"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "value": {
+          "type": "string"
+        },
+        "signature": {
+          "type": "string"
+        }
+      }
+    },
+    "YggdrasilTexturesPayload": {
+      "type": "object",
+      "description": "Decoded JSON payload of the base64-encoded 'textures' property.",
+      "additionalProperties": false,
+      "required": [
+        "timestamp",
+        "profileId",
+        "profileName",
+        "textures"
+      ],
+      "properties": {
+        "timestamp": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "profileId": {
+          "$ref": "./common.schema.json#/$defs/CompactUUID"
+        },
+        "profileName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24,
+          "pattern": "^[a-zA-Z0-9_]{3,24}$"
+        },
+        "textures": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "SKIN": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["url"],
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                },
+                "metadata": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["model"],
+                  "properties": {
+                    "model": {
+                      "type": "string",
+                      "enum": ["default", "slim"]
+                    }
+                  }
+                }
+              }
+            },
+            "CAPE": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["url"],
+              "properties": {
+                "url": {
+                  "type": "string",
+                  "format": "uri"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

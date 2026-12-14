@@ -1,0 +1,25 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runMigrations } from "../db/migrator.js";
+import { InMemoryDatabase } from "./helpers.js";
+
+test("migrator applies SQL migrations in order, is idempotent, and detects tampering", async () => {
+  const db = new InMemoryDatabase();
+
+  const first = await runMigrations(db);
+  assert.deepEqual(first.applied, [
+    "001_create_fpixel_accounts.sql",
+    "002_create_linked_clients.sql",
+    "003_create_user_preferences.sql",
+  ]);
+  assert.deepEqual(first.skipped, []);
+
+  // Second run skips all applied migrations
+  const second = await runMigrations(db);
+  assert.deepEqual(second.applied, []);
+  assert.deepEqual(second.skipped, first.applied);
+
+  // Tampering with checksum throws
+  db.appliedMigrations.set("001_create_fpixel_accounts.sql", "tampered_checksum");
+  await assert.rejects(() => runMigrations(db), /Migration checksum mismatch/);
+});

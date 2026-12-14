@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.fpixel.net/v0.1.0/session-token.schema.json",
+  "title": "SessionToken",
+  "description": "Authenticated FPixel v3 session token issued to a PC client device.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "token_id",
+    "fpixel_uuid",
+    "token_type",
+    "access_token",
+    "scopes",
+    "device_id",
+    "os",
+    "issued_at",
+    "expires_at"
+  ],
+  "properties": {
+    "token_id": {
+      "$ref": "./common.schema.json#/$defs/UUID"
+    },
+    "fpixel_uuid": {
+      "$ref": "./common.schema.json#/$defs/UUID"
+    },
+    "token_type": {
+      "const": "Bearer"
+    },
+    "access_token": {
+      "type": "string",
+      "minLength": 32,
+      "description": "Signed bearer token (e.g. JWT or opaque token) used for FPixel v3 service calls."
+    },
+    "scopes": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      }
+    },
+    "device_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "os": {
+      "$ref": "./common.schema.json#/$defs/PlatformOS"
+    },
+    "issued_at": {
+      "$ref": "./common.schema.json#/$defs/IsoDateTime"
+    },
+    "expires_at": {
+      "$ref": "./common.schema.json#/$defs/IsoDateTime"
+    },
+    "refresh_token_id": {
+      "oneOf": [
+        { "$ref": "./common.schema.json#/$defs/UUID" },
+        { "type": "null" }
+      ]
+    },
+    "revoked_at": {
+      "oneOf": [
+        { "$ref": "./common.schema.json#/$defs/IsoDateTime" },
+        { "type": "null" }
+      ]
+    }
+  }
+}

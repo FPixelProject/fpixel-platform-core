@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.fpixel.net/v0.1.0/fpixel-account.schema.json",
+  "title": "FPixelAccount",
+  "description": "Canonical FPixel v3 player account identity, independent of Mojang/Paper or legacy v2 state.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "fpixel_uuid",
+    "username",
+    "email",
+    "created_at"
+  ],
+  "properties": {
+    "fpixel_uuid": {
+      "$ref": "./common.schema.json#/$defs/UUID"
+    },
+    "username": {
+      "type": "string",
+      "minLength": 3,
+      "maxLength": 24,
+      "pattern": "^[a-zA-Z0-9_]{3,24}$",
+      "description": "Unique FPixel v3 player handle."
+    },
+    "email": {
+      "type": "string",
+      "format": "email",
+      "maxLength": 254,
+      "description": "Verified or primary account email address."
+    },
+    "created_at": {
+      "$ref": "./common.schema.json#/$defs/IsoDateTime"
+    },
+    "updated_at": {
+      "$ref": "./common.schema.json#/$defs/IsoDateTime"
+    }
+  }
+}

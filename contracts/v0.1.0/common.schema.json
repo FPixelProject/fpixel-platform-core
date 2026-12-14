@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.fpixel.net/v0.1.0/common.schema.json",
+  "title": "FPixel v3 Common Primitives",
+  "description": "Shared primitive definitions for FPixel v3 contracts (v0.1.0).",
+  "$defs": {
+    "UUID": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+      "description": "Canonical lowercase hyphenated UUID v4/v7 identifier."
+    },
+    "CompactUUID": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$",
+      "description": "32-character lowercase hexadecimal UUID without hyphens (Yggdrasil wire format)."
+    },
+    "IsoDateTime": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 / ISO-8601 UTC timestamp."
+    },
+    "SemVer": {
+      "type": "string",
+      "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$",
+      "description": "Semantic Versioning 2.0.0 string."
+    },
+    "PlatformOS": {
+      "type": "string",
+      "enum": ["windows", "macos", "linux"],
+      "description": "Supported PC-only desktop operating systems."
+    }
+  }
+}

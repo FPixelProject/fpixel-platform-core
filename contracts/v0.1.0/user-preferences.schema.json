@@ -1,0 +1,210 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://contracts.fpixel.net/v0.1.0/user-preferences.schema.json",
+  "title": "UserPreferences",
+  "description": "Player preferences strictly split into cross-device account_wide settings and local device_specific settings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "fpixel_uuid",
+    "schema_version",
+    "updated_at",
+    "account_wide",
+    "device_specific"
+  ],
+  "properties": {
+    "fpixel_uuid": {
+      "$ref": "./common.schema.json#/$defs/UUID"
+    },
+    "schema_version": {
+      "$ref": "./common.schema.json#/$defs/SemVer"
+    },
+    "updated_at": {
+      "$ref": "./common.schema.json#/$defs/IsoDateTime"
+    },
+    "account_wide": {
+      "$ref": "#/$defs/AccountWidePreferences"
+    },
+    "device_specific": {
+      "$ref": "#/$defs/DeviceSpecificPreferences"
+    }
+  },
+  "$defs": {
+    "AccountWidePreferences": {
+      "type": "object",
+      "description": "Cross-device input preferences synced with the FPixel account.",
+      "additionalProperties": false,
+      "required": [
+        "keybinds",
+        "mouse",
+        "controller"
+      ],
+      "properties": {
+        "keybinds": {
+          "type": "object",
+          "description": "Map of logical action IDs to bound key codes.",
+          "propertyNames": {
+            "pattern": "^[a-z0-9_.-]+$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "mouse": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "sensitivity",
+            "invert_y",
+            "raw_input"
+          ],
+          "properties": {
+            "sensitivity": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10.0
+            },
+            "invert_y": {
+              "type": "boolean"
+            },
+            "raw_input": {
+              "type": "boolean"
+            },
+            "dpi_scale": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 4.0
+            }
+          }
+        },
+        "controller": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "enabled",
+            "sensitivity",
+            "deadzone",
+            "invert_y",
+            "mappings"
+          ],
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "sensitivity": {
+              "type": "number",
+              "minimum": 0.01,
+              "maximum": 10.0
+            },
+            "deadzone": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 0.5
+            },
+            "invert_y": {
+              "type": "boolean"
+            },
+            "mappings": {
+              "type": "object",
+              "description": "Map of logical action IDs to controller button/axis identifiers.",
+              "propertyNames": {
+                "pattern": "^[a-z0-9_.-]+$"
+              },
+              "additionalProperties": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              }
+            }
+          }
+        }
+      }
+    },
+    "DeviceSpecificPreferences": {
+      "type": "object",
+      "description": "Hardware- and display-bound settings scoped to a single PC installation.",
+      "additionalProperties": false,
+      "required": [
+        "device_id",
+        "os",
+        "resolution",
+        "gpu",
+        "fps_limit"
+      ],
+      "properties": {
+        "device_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "device_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "os": {
+          "$ref": "./common.schema.json#/$defs/PlatformOS"
+        },
+        "resolution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "width",
+            "height",
+            "refresh_rate",
+            "display_mode"
+          ],
+          "properties": {
+            "width": {
+              "type": "integer",
+              "minimum": 640
+            },
+            "height": {
+              "type": "integer",
+              "minimum": 480
+            },
+            "refresh_rate": {
+              "type": "integer",
+              "minimum": 30
+            },
+            "display_mode": {
+              "type": "string",
+              "enum": ["windowed", "borderless", "fullscreen"]
+            }
+          }
+        },
+        "gpu": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "preferred_adapter",
+            "renderer",
+            "vsync"
+          ],
+          "properties": {
+            "preferred_adapter": {
+              "type": ["string", "null"],
+              "maxLength": 128
+            },
+            "renderer": {
+              "type": "string",
+              "enum": ["auto", "vulkan", "metal", "dx12", "opengl"]
+            },
+            "vsync": {
+              "type": "boolean"
+            }
+          }
+        },
+        "fps_limit": {
+          "description": "Target frame rate cap (30..1000), or 0 for uncapped.",
+          "oneOf": [
+            { "const": 0 },
+            { "type": "integer", "minimum": 30, "maximum": 1000 }
+          ]
+        }
+      }
+    }
+  }
+}

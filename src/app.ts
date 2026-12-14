@@ -1,0 +1,87 @@
+import Fastify, { type FastifyInstance } from "fastify";
+import type { AppConfig } from "./config/env.js";
+import { createContractValidators, type ContractValidators } from "./contracts/loader.js";
+import type { DatabasePool } from "./db/mariadb.js";
+import type { RedisClient } from "./db/redis.js";
+import { createAuthenticateGuard } from "./middleware/authenticate.js";
+import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
+import { AuthService } from "./modules/auth/auth.service.js";
+import { registerPreferencesRoutes } from "./modules/preferences/preferences.routes.js";
+import { PreferencesService } from "./modules/preferences/preferences.service.js";
+import { registerYggdrasilRoutes } from "./modules/yggdrasil/yggdrasil.routes.js";
+import { YggdrasilService } from "./modules/yggdrasil/yggdrasil.service.js";
+import { JwtService } from "./security/jwt.js";
+import { RedisRateLimiter } from "./security/rate-limit.js";
+import { createYggdrasilKeyPair, type YggdrasilKeyPair } from "./security/yggdrasil-keys.js";
+
+export interface AppDependencies {
+  config: AppConfig;
+  db: DatabasePool;
+  redis: RedisClient;
+  validators?: ContractValidators;
+  yggdrasilKeys?: YggdrasilKeyPair;
+  logger?: boolean;
+}
+
+export function buildApp(deps: AppDependencies): FastifyInstance {
+  const app = Fastify({
+    logger: deps.logger ?? deps.config.nodeEnv !== "test",
+    trustProxy: true,
+  });
+
+  const validators = deps.validators ?? createContractValidators(deps.config.contractsDir);
+  const yggdrasilKeys =
+    deps.yggdrasilKeys ?? createYggdrasilKeyPair(deps.config.yggdrasil.privateKeyPem);
+
+  if (yggdrasilKeys.ephemeral && deps.config.nodeEnv !== "test") {
+    app.log.warn(
+      "YGGDRASIL_PRIVATE_KEY_PEM not set; generated an ephemeral RSA-2048 keypair (configure a persistent key in production)",
+    );
+  }
+
+  const jwtService = new JwtService(deps.config.jwt, deps.redis);
+  const rateLimiter = new RedisRateLimiter(
+    deps.redis,
+    deps.config.rateLimit.loginMaxAttempts,
+    deps.config.rateLimit.loginWindowSeconds,
+  );
+  const authenticate = createAuthenticateGuard(jwtService);
+
+  const authService = new AuthService(deps.db, jwtService, rateLimiter, validators);
+  const yggdrasilService = new YggdrasilService(
+    deps.db,
+    deps.redis,
+    yggdrasilKeys,
+    deps.config.yggdrasil,
+    rateLimiter,
+    validators,
+  );
+  const preferencesService = new PreferencesService(deps.db, validators);
+
+  app.get("/health", async (_request, reply) => {
+    try {
+      await deps.db.ping();
+      const pong = await deps.redis.ping();
+      if (pong !== "PONG") {
+        throw new Error(`Unexpected Redis PING response: ${pong}`);
+      }
+      return reply.status(200).send({
+        status: "ok",
+        service: "fpixel-platform-core",
+        contracts_version: "0.1.0",
+      });
+    } catch (err) {
+      app.log.error({ err }, "Healthcheck failed");
+      return reply.status(503).send({
+        status: "degraded",
+        error: "DEPENDENCY_UNAVAILABLE",
+      });
+    }
+  });
+
+  registerAuthRoutes(app, authService);
+  registerYggdrasilRoutes(app, yggdrasilService);
+  registerPreferencesRoutes(app, preferencesService, authenticate);
+
+  return app;
+}
