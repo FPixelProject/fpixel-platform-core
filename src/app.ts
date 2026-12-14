@@ -13,6 +13,9 @@ import { YggdrasilService } from "./modules/yggdrasil/yggdrasil.service.js";
 import { JwtService } from "./security/jwt.js";
 import { RedisRateLimiter } from "./security/rate-limit.js";
 import { createYggdrasilKeyPair, type YggdrasilKeyPair } from "./security/yggdrasil-keys.js";
+import { createInternalApiKeyGuard } from "./v2-migration/api-key.guard.js";
+import { registerV2MigrationRoutes } from "./v2-migration/claim.routes.js";
+import { V2ClaimService } from "./v2-migration/claim.service.js";
 
 export interface AppDependencies {
   config: AppConfig;
@@ -57,6 +60,8 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     validators,
   );
   const preferencesService = new PreferencesService(deps.db, validators);
+  const v2ClaimService = new V2ClaimService(deps.db, validators);
+  const internalApiKeyGuard = createInternalApiKeyGuard(deps.config.internalV2.apiKey);
 
   app.get("/health", async (_request, reply) => {
     try {
@@ -82,6 +87,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
   registerAuthRoutes(app, authService);
   registerYggdrasilRoutes(app, yggdrasilService);
   registerPreferencesRoutes(app, preferencesService, authenticate);
+  registerV2MigrationRoutes(app, v2ClaimService, internalApiKeyGuard);
 
   return app;
 }

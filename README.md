@@ -21,6 +21,9 @@ Built cleanly in **TypeScript + Node.js (Fastify)** against **MariaDB**, **Redis
   - `GET /me/preferences` & `PUT /me/preferences` (JWT Bearer protected).
   - Strict runtime validation against `UserPreferences` JSON Schema (`v0.1.0`).
   - Conflict resolution on `updated_at`: an incoming `updated_at` older than the server version returns `409 Conflict` with `server_updated_at` and `server_preferences`.
+- **Card 1.7 — v2 Migration & Claim Bridge (`v2-migration/`, `src/v2-migration/`)**:
+  - Isolated architecture blueprint in [`v2-migration/MIGRATION_PLAN.md`](./v2-migration/MIGRATION_PLAN.md).
+  - Internal API-key protected endpoints `POST /internal/v2/claim` and `POST /internal/v2/claim/bulk` (via `X-Internal-Api-Key`), validated against `LinkedClient` (`v0.1.0`) with strict duplicate-claim prevention (`409 Conflict`).
 
 ## Contracts (`fpixel-contracts` v0.1.0)
 

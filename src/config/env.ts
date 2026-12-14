@@ -38,6 +38,9 @@ export interface AppConfig {
     joinTtlSeconds: number;
     privateKeyPem?: string;
   };
+  internalV2: {
+    apiKey?: string;
+  };
 }
 
 function intEnv(name: string, fallback: number): number {
@@ -111,6 +114,9 @@ export function loadConfig(): AppConfig {
       tokenTtlSeconds: intEnv("YGGDRASIL_TOKEN_TTL_SECONDS", 604_800),
       joinTtlSeconds: intEnv("YGGDRASIL_JOIN_TTL_SECONDS", 30),
       privateKeyPem: rawPrivateKey ? rawPrivateKey.replace(/\\n/g, "\n") : undefined,
+    },
+    internalV2: {
+      apiKey: process.env.INTERNAL_V2_API_KEY?.trim() || undefined,
     },
   };
 }

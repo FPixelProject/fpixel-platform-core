@@ -21,9 +21,20 @@ export interface StoredPreferences {
   updated_at: Date;
 }
 
+export interface StoredLinkedClient {
+  id: string;
+  fpixel_uuid: string;
+  client_type: "java" | "bedrock";
+  legacy_uuid: string;
+  external_username: string | null;
+  legacy_source: "fpixel_v2" | "manual_link";
+  claimed_at: Date;
+}
+
 export class InMemoryDatabase implements DatabasePool {
   public accounts: StoredAccount[] = [];
   public preferences: StoredPreferences[] = [];
+  public linkedClients: StoredLinkedClient[] = [];
   public appliedMigrations = new Map<string, string>();
   public executedStatements: string[] = [];
 
@@ -101,6 +112,18 @@ export class InMemoryDatabase implements DatabasePool {
       return [hit.slice(0, 1) as unknown as T[], []];
     }
 
+    if (
+      normalized.startsWith(
+        "SELECT id, fpixel_uuid, client_type, legacy_uuid, external_username, legacy_source, claimed_at FROM linked_clients WHERE client_type = ? AND legacy_uuid = ?",
+      )
+    ) {
+      const [clientType, legacyUuid] = params as [string, string];
+      const hit = this.linkedClients.filter(
+        (lc) => lc.client_type === clientType && lc.legacy_uuid === legacyUuid,
+      );
+      return [hit.slice(0, 1) as unknown as T[], []];
+    }
+
     return [[] as unknown as T[], []];
   }
 
@@ -151,6 +174,41 @@ export class InMemoryDatabase implements DatabasePool {
       } else {
         this.preferences.push(record);
       }
+    } else if (normalized.startsWith("INSERT INTO linked_clients")) {
+      const [
+        id,
+        fpixel_uuid,
+        client_type,
+        legacy_uuid,
+        external_username,
+        legacy_source,
+        claimed_at,
+      ] = params as [
+        string,
+        string,
+        "java" | "bedrock",
+        string,
+        string | null,
+        "fpixel_v2" | "manual_link",
+        Date,
+      ];
+      const dup = this.linkedClients.find(
+        (lc) => lc.client_type === client_type && lc.legacy_uuid === legacy_uuid,
+      );
+      if (dup) {
+        const err = new Error("Duplicate entry") as Error & { code: string };
+        err.code = "ER_DUP_ENTRY";
+        throw err;
+      }
+      this.linkedClients.push({
+        id,
+        fpixel_uuid,
+        client_type,
+        legacy_uuid,
+        external_username,
+        legacy_source,
+        claimed_at,
+      });
     }
 
     return [{ affectedRows: 1 } as ResultSetHeader, []];
@@ -294,6 +352,9 @@ export function createTestConfig(overrides?: Partial<AppConfig>): AppConfig {
       textureBaseUrl: "https://textures.fpixel.net",
       tokenTtlSeconds: 3600,
       joinTtlSeconds: 30,
+    },
+    internalV2: {
+      apiKey: "test-internal-v2-api-key-32-chars!",
     },
     ...overrides,
   };
