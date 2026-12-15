@@ -122,4 +122,22 @@ export function registerYggdrasilRoutes(
     }
     return reply.status(200).send(profile);
   });
+
+  app.post("/api/profiles/minecraft", async (request, reply) => {
+    if (!Array.isArray(request.body)) {
+      return reply.status(400).send({
+        error: "IllegalArgumentException",
+        errorMessage: "Body must be an array of usernames",
+      });
+    }
+    const names = request.body.filter((n): n is string => typeof n === "string");
+    if (names.length > 100) {
+      return reply.status(400).send({
+        error: "IllegalArgumentException",
+        errorMessage: "Cannot query more than 100 profiles at once",
+      });
+    }
+    const profiles = await yggdrasilService.lookupProfilesByUsernames(names);
+    return reply.status(200).send(profiles);
+  });
 }

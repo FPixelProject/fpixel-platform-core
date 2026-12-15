@@ -12,6 +12,7 @@ import { verifyPassword } from "../../security/password.js";
 import type { RedisRateLimiter } from "../../security/rate-limit.js";
 import type { YggdrasilKeyPair } from "../../security/yggdrasil-keys.js";
 import type { AccountRow } from "../auth/auth.service.js";
+import type { SkinsService } from "../skins/skins.service.js";
 
 export class YggdrasilError extends Error {
   constructor(
@@ -61,6 +62,7 @@ export class YggdrasilService {
     private readonly config: AppConfig["yggdrasil"],
     private readonly rateLimiter: RedisRateLimiter,
     private readonly validators: ContractValidators,
+    private readonly skinsService?: SkinsService,
   ) {}
 
   getMetadata() {
@@ -307,16 +309,38 @@ export class YggdrasilService {
     }
 
     const compactId = toCompactUuid(account.fpixel_uuid);
+    const customSkin = this.skinsService
+      ? await this.skinsService.getSkinByUuid(account.fpixel_uuid)
+      : null;
+
+    const textures: YggdrasilTexturesPayload["textures"] = customSkin
+      ? {
+          SKIN: {
+            url: this.skinsService!.buildSkinUrl(customSkin.skin_sha256),
+            metadata: {
+              model: customSkin.skin_model === "slim" ? "slim" : "default",
+            },
+          },
+          ...(customSkin.cape_sha256
+            ? {
+                CAPE: {
+                  url: this.skinsService!.buildCapeUrl(customSkin.cape_sha256),
+                },
+              }
+            : {}),
+        }
+      : {
+          SKIN: {
+            url: `${this.config.textureBaseUrl}/skins/${compactId}.png`,
+            metadata: { model: "default" },
+          },
+        };
+
     const texturesPayload: YggdrasilTexturesPayload = {
       timestamp: Date.now(),
       profileId: compactId,
       profileName: account.username,
-      textures: {
-        SKIN: {
-          url: `${this.config.textureBaseUrl}/skins/${compactId}.png`,
-          metadata: { model: "default" },
-        },
-      },
+      textures,
     };
 
     const encodedTextures = Buffer.from(JSON.stringify(texturesPayload), "utf8").toString("base64");
@@ -338,6 +362,33 @@ export class YggdrasilService {
     }
 
     return profile;
+  }
+
+  async lookupProfilesByUsernames(
+    names: string[],
+  ): Promise<Array<{ id: string; name: string }>> {
+    const clean = Array.from(
+      new Set(
+        names
+          .map((n) => n.trim())
+          .filter((n) => n.length > 0 && n.length <= 24),
+      ),
+    ).slice(0, 100);
+
+    if (clean.length === 0) {
+      return [];
+    }
+
+    const placeholders = clean.map(() => "LOWER(?)").join(", ");
+    const [rows] = await this.db.query<Pick<AccountRow, "fpixel_uuid" | "username">>(
+      `SELECT fpixel_uuid, username FROM fpixel_accounts WHERE LOWER(username) IN (${placeholders})`,
+      clean,
+    );
+
+    return rows.map((row) => ({
+      id: toCompactUuid(row.fpixel_uuid),
+      name: row.username,
+    }));
   }
 
   private async loadValidToken(

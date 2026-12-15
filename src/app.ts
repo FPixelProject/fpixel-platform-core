@@ -8,6 +8,8 @@ import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { registerPreferencesRoutes } from "./modules/preferences/preferences.routes.js";
 import { PreferencesService } from "./modules/preferences/preferences.service.js";
+import { registerSkinRoutes } from "./modules/skins/skins.routes.js";
+import { SkinsService } from "./modules/skins/skins.service.js";
 import { registerYggdrasilRoutes } from "./modules/yggdrasil/yggdrasil.routes.js";
 import { YggdrasilService } from "./modules/yggdrasil/yggdrasil.service.js";
 import { JwtService } from "./security/jwt.js";
@@ -51,6 +53,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
   const authenticate = createAuthenticateGuard(jwtService);
 
   const authService = new AuthService(deps.db, jwtService, rateLimiter, validators);
+  const skinsService = new SkinsService(deps.db, deps.config.yggdrasil);
   const yggdrasilService = new YggdrasilService(
     deps.db,
     deps.redis,
@@ -58,6 +61,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     deps.config.yggdrasil,
     rateLimiter,
     validators,
+    skinsService,
   );
   const preferencesService = new PreferencesService(deps.db, validators);
   const v2ClaimService = new V2ClaimService(deps.db, validators);
@@ -87,6 +91,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
   registerAuthRoutes(app, authService);
   registerYggdrasilRoutes(app, yggdrasilService);
   registerPreferencesRoutes(app, preferencesService, authenticate);
+  registerSkinRoutes(app, skinsService, authenticate);
   registerV2MigrationRoutes(app, v2ClaimService, internalApiKeyGuard);
 
   return app;

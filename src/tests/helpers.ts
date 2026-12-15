@@ -69,10 +69,21 @@ export interface StoredVaultItem {
   items_json: string;
 }
 
+export interface StoredPlayerSkin {
+  fpixel_uuid: string;
+  skin_model: "classic" | "slim";
+  skin_sha256: string;
+  skin_png_base64: string;
+  cape_sha256: string | null;
+  cape_png_base64: string | null;
+  updated_at: Date;
+}
+
 export class InMemoryDatabase implements DatabasePool {
   public accounts: StoredAccount[] = [];
   public preferences: StoredPreferences[] = [];
   public linkedClients: StoredLinkedClient[] = [];
+  public skins = new Map<string, StoredPlayerSkin>();
   public profilesV3 = new Map<string, StoredPlayerProfileV3>();
   public inventoriesV3 = new Map<string, StoredPlayerInventoryV3>();
   public vaultItems: StoredVaultItem[] = [];
@@ -186,6 +197,36 @@ export class InMemoryDatabase implements DatabasePool {
       const [uuid] = params as [string];
       const hit = this.inventoriesV3.get(uuid);
       return [(hit ? [{ source_checksum: hit.source_checksum }] : []) as unknown as T[], []];
+    }
+
+    if (
+      normalized.startsWith(
+        "SELECT fpixel_uuid, username FROM fpixel_accounts WHERE LOWER(username) IN",
+      )
+    ) {
+      const lowered = new Set((params as string[]).map((p) => p.toLowerCase()));
+      const hits = this.accounts
+        .filter((a) => lowered.has(a.username.toLowerCase()))
+        .map((a) => ({ fpixel_uuid: a.fpixel_uuid, username: a.username }));
+      return [hits as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM player_skins WHERE fpixel_uuid = ?")) {
+      const [uuid] = params as [string];
+      const hit = this.skins.get(uuid);
+      return [(hit ? [hit] : []) as unknown as T[], []];
+    }
+
+    if (normalized.startsWith("SELECT skin_png_base64 FROM player_skins WHERE skin_sha256 = ?")) {
+      const [sha] = params as [string];
+      const hit = Array.from(this.skins.values()).find((s) => s.skin_sha256 === sha);
+      return [(hit ? [{ skin_png_base64: hit.skin_png_base64 }] : []) as unknown as T[], []];
+    }
+
+    if (normalized.startsWith("SELECT cape_png_base64 FROM player_skins WHERE cape_sha256 = ?")) {
+      const [sha] = params as [string];
+      const hit = Array.from(this.skins.values()).find((s) => s.cape_sha256 === sha);
+      return [(hit ? [{ cape_png_base64: hit.cape_png_base64 }] : []) as unknown as T[], []];
     }
 
     return [[] as unknown as T[], []];
@@ -371,6 +412,33 @@ export class InMemoryDatabase implements DatabasePool {
         container_type,
         data_version,
         items_json,
+      });
+    } else if (normalized.startsWith("INSERT INTO player_skins")) {
+      const [
+        fpixel_uuid,
+        skin_model,
+        skin_sha256,
+        skin_png_base64,
+        cape_sha256,
+        cape_png_base64,
+        updated_at,
+      ] = params as [
+        string,
+        "classic" | "slim",
+        string,
+        string,
+        string | null,
+        string | null,
+        Date,
+      ];
+      this.skins.set(fpixel_uuid, {
+        fpixel_uuid,
+        skin_model,
+        skin_sha256,
+        skin_png_base64,
+        cape_sha256,
+        cape_png_base64,
+        updated_at,
       });
     }
 

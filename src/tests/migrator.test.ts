@@ -12,6 +12,7 @@ test("migrator applies SQL migrations in order, is idempotent, and detects tampe
     "002_create_linked_clients.sql",
     "003_create_user_preferences.sql",
     "004_create_v2_migration_vault.sql",
+    "005_create_player_skins.sql",
   ]);
   assert.deepEqual(first.skipped, []);
 
