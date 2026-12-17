@@ -1,4 +1,5 @@
 import Fastify, { type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
 import type { AppConfig } from "./config/env.js";
 import { createContractValidators, type ContractValidators } from "./contracts/loader.js";
 import type { DatabasePool } from "./db/mariadb.js";
@@ -32,6 +33,13 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
   const app = Fastify({
     logger: deps.logger ?? deps.config.nodeEnv !== "test",
     trustProxy: true,
+  });
+
+  app.register(cors, {
+    origin: deps.config.cors.origins,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+    credentials: true,
   });
 
   const validators = deps.validators ?? createContractValidators(deps.config.contractsDir);

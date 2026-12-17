@@ -1,5 +1,5 @@
 import type { ResultSetHeader } from "mysql2/promise";
-import type { AppConfig } from "../config/env.js";
+import { DEFAULT_CORS_ORIGINS, type AppConfig } from "../config/env.js";
 import type { DatabaseConnection, DatabasePool } from "../db/mariadb.js";
 import type { RedisClient } from "../db/redis.js";
 import { buildApp } from "../app.js";
@@ -554,6 +554,9 @@ export function createTestConfig(overrides?: Partial<AppConfig>): AppConfig {
     host: "127.0.0.1",
     port: 0,
     logLevel: "silent",
+    cors: {
+      origins: [...DEFAULT_CORS_ORIGINS],
+    },
     mariadb: {
       host: "127.0.0.1",
       port: 3306,

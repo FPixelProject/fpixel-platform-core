@@ -1,11 +1,22 @@
 import "dotenv/config";
 
+export const DEFAULT_CORS_ORIGINS = [
+  "http://localhost:1420",
+  "http://127.0.0.1:1420",
+  "tauri://localhost",
+  "http://tauri.localhost",
+  "https://tauri.localhost",
+] as const;
+
 export interface AppConfig {
   nodeEnv: string;
   host: string;
   port: number;
   logLevel: string;
   contractsDir?: string;
+  cors: {
+    origins: string[];
+  };
   mariadb: {
     host: string;
     port: number;
@@ -70,6 +81,13 @@ export function loadConfig(): AppConfig {
   }
 
   const rawPrivateKey = process.env.YGGDRASIL_PRIVATE_KEY_PEM?.trim();
+  const corsOriginsRaw = process.env.CORS_ORIGINS?.trim();
+  const corsOrigins = corsOriginsRaw
+    ? corsOriginsRaw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [...DEFAULT_CORS_ORIGINS];
 
   return {
     nodeEnv: strEnv("NODE_ENV", "development"),
@@ -77,6 +95,9 @@ export function loadConfig(): AppConfig {
     port: intEnv("PORT", 3000),
     logLevel: strEnv("LOG_LEVEL", "info"),
     contractsDir: process.env.CONTRACTS_DIR?.trim() || undefined,
+    cors: {
+      origins: corsOrigins,
+    },
     mariadb: {
       host: strEnv("MARIADB_HOST", "127.0.0.1"),
       port: intEnv("MARIADB_PORT", 3306),
