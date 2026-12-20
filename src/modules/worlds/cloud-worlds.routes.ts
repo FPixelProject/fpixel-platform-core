@@ -1,6 +1,13 @@
+import net from "node:net";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { DatabasePool } from "../../db/mariadb.js";
 import type { RedisClient } from "../../db/redis.js";
+
+export interface VelocityProxyConfig {
+  controlUrl: string;
+  publicAddress: string;
+  internalApiKey?: string;
+}
 
 export interface CloudWorldMember {
   fpixel_uuid: string;
@@ -310,12 +317,109 @@ async function notifyServerEngine(
   }
 }
 
+function encodeVarInt(value: number): Buffer {
+  const bytes: number[] = [];
+  let v = value >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) {
+      b |= 0x80;
+    }
+    bytes.push(b);
+  } while (v !== 0);
+  return Buffer.from(bytes);
+}
+
+function buildSlpPingPacket(host: string, port: number): Buffer {
+  const hostBuf = Buffer.from(host, "utf8");
+  const portBuf = Buffer.alloc(2);
+  portBuf.writeUInt16BE(port, 0);
+  const hsBody = Buffer.concat([
+    encodeVarInt(0x00),
+    encodeVarInt(777),
+    encodeVarInt(hostBuf.length),
+    hostBuf,
+    portBuf,
+    encodeVarInt(1),
+  ]);
+  return Buffer.concat([encodeVarInt(hsBody.length), hsBody, Buffer.from([0x01, 0x00])]);
+}
+
+async function waitForMinecraftSlp(
+  host: string,
+  port: number,
+  timeoutMs = 45_000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  const ping = buildSlpPingPacket(host, port);
+
+  while (Date.now() < deadline) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const socket = net.createConnection({ host, port });
+      let done = false;
+      const finish = (result: boolean) => {
+        if (done) return;
+        done = true;
+        socket.destroy();
+        resolve(result);
+      };
+      socket.setTimeout(2000);
+      socket.on("connect", () => {
+        socket.write(ping);
+      });
+      socket.on("data", (chunk) => {
+        finish(chunk.length > 0);
+      });
+      socket.on("timeout", () => finish(false));
+      socket.on("error", () => finish(false));
+    });
+    if (ok) {
+      return true;
+    }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+}
+
+async function notifyVelocityProxy(
+  proxy: VelocityProxyConfig,
+  path: string,
+  payload: Record<string, unknown>,
+): Promise<{ ok: boolean; data?: Record<string, unknown> }> {
+  if (!proxy.controlUrl || !proxy.internalApiKey) {
+    return { ok: false };
+  }
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5_000);
+    const response = await fetch(`${proxy.controlUrl}${path}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Internal-Api-Key": proxy.internalApiKey,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!response.ok) {
+      return { ok: false };
+    }
+    const data = (await response.json()) as Record<string, unknown>;
+    return { ok: true, data };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export function registerCloudWorldsRoutes(
   app: FastifyInstance,
   db: DatabasePool,
   redis: RedisClient,
   authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>,
   serverEngineUrl = "",
+  velocityProxy: VelocityProxyConfig = { controlUrl: "", publicAddress: "" },
 ): void {
   app.get("/cloud-worlds", { preHandler: authenticate }, async (request, reply) => {
     const fpixelUuid = request.authUser!.fpixel_uuid;
@@ -385,6 +489,10 @@ export function registerCloudWorldsRoutes(
       typeof engineResult.data?.container_id === "string"
         ? engineResult.data.container_id
         : existing.container_id;
+    const containerName =
+      typeof engineResult.data?.container_name === "string"
+        ? engineResult.data.container_name
+        : `fpixel-world-${worldId}`;
     const connectAddress = formatConnectAddress(connectHost, connectPort);
 
     await db.execute(
@@ -412,6 +520,21 @@ export function registerCloudWorldsRoutes(
       );
     }
 
+    let proxyTransferred = false;
+    if (velocityProxy.controlUrl) {
+      if (existing.state !== "active") {
+        await waitForMinecraftSlp(containerName, 25565, 60_000);
+      }
+      const transferRes = await notifyVelocityProxy(velocityProxy, "/internal/players/transfer", {
+        fpixel_uuid: fpixelUuid,
+        username: request.authUser!.username,
+        world_id: worldId,
+        host: containerName,
+        port: 25565,
+      });
+      proxyTransferred = transferRes.ok && transferRes.data?.transferred === true;
+    }
+
     const refreshed = (await fetchRawWorldById(db, worldId)) ?? {
       ...existing,
       state: "active" as const,
@@ -426,6 +549,8 @@ export function registerCloudWorldsRoutes(
     return reply.status(200).send({
       world: updated,
       engine_synced: engineResult.ok,
+      proxy_address: velocityProxy.publicAddress || null,
+      proxy_transferred: proxyTransferred,
     });
   });
 

@@ -52,6 +52,11 @@ export interface AppConfig {
   internalV2: {
     apiKey?: string;
   };
+  velocityProxy: {
+    controlUrl: string;
+    publicAddress: string;
+    internalApiKey?: string;
+  };
   serverEngineUrl: string;
 }
 
@@ -139,6 +144,11 @@ export function loadConfig(): AppConfig {
     },
     internalV2: {
       apiKey: process.env.INTERNAL_V2_API_KEY?.trim() || undefined,
+    },
+    velocityProxy: {
+      controlUrl: (process.env.VELOCITY_PROXY_CONTROL_URL?.trim() || "").replace(/\/+$/, ""),
+      publicAddress: process.env.VELOCITY_PUBLIC_ADDRESS?.trim() || "",
+      internalApiKey: process.env.INTERNAL_V2_API_KEY?.trim() || undefined,
     },
     serverEngineUrl: strEnv("SERVER_ENGINE_URL", "http://fpixel-local-server-engine:3001").replace(
       /\/+$/,

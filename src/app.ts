@@ -104,7 +104,14 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
   registerYggdrasilRoutes(app, yggdrasilService);
   registerPreferencesRoutes(app, preferencesService, authenticate);
   registerProfileRoutes(app, deps.db, authenticate);
-  registerCloudWorldsRoutes(app, deps.db, deps.redis, authenticate, deps.config.serverEngineUrl);
+  registerCloudWorldsRoutes(
+    app,
+    deps.db,
+    deps.redis,
+    authenticate,
+    deps.config.serverEngineUrl,
+    deps.config.velocityProxy,
+  );
   registerFriendsRoutes(app, deps.db, authenticate);
   registerMapsRoutes(app, deps.db, authenticate);
   registerSkinRoutes(app, skinsService, authenticate);

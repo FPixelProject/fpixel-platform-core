@@ -917,6 +917,11 @@ export function createTestConfig(overrides?: Partial<AppConfig>): AppConfig {
     internalV2: {
       apiKey: "test-internal-v2-api-key-32-chars!",
     },
+    velocityProxy: {
+      controlUrl: "",
+      publicAddress: "",
+      internalApiKey: "test-internal-v2-api-key-32-chars!",
+    },
     serverEngineUrl: "",
     ...overrides,
   };
