@@ -8,6 +8,12 @@ test("PUT /me/skin validates 64x64 PNGs, serves textures, and signs Yggdrasil SK
   const { app } = createTestApp();
 
   // Unauthenticated -> 401
+  const unauthGet = await app.inject({
+    method: "GET",
+    url: "/me/skin",
+  });
+  assert.equal(unauthGet.statusCode, 401);
+
   const unauth = await app.inject({
     method: "PUT",
     url: "/me/skin",
@@ -28,6 +34,20 @@ test("PUT /me/skin validates 64x64 PNGs, serves textures, and signs Yggdrasil SK
   assert.equal(regRes.statusCode, 201);
   const { account, session } = regRes.json();
   const authHeader = { authorization: `Bearer ${session.access_token}` };
+
+  // Default GET /me/skin before any upload
+  const initialGet = await app.inject({
+    method: "GET",
+    url: "/me/skin",
+    headers: authHeader,
+  });
+  assert.equal(initialGet.statusCode, 200);
+  assert.deepEqual(initialGet.json(), {
+    skin_model: "classic",
+    skin_url: null,
+    cape_url: null,
+    updated_at: null,
+  });
 
   // Reject non-PNG payload
   const badHeader = await app.inject({
@@ -85,6 +105,19 @@ test("PUT /me/skin validates 64x64 PNGs, serves textures, and signs Yggdrasil SK
   assert.equal(uploadBody.skin_model, "slim");
   assert.ok(uploadBody.skin_url.endsWith(`/textures/skin/${uploadBody.skin_sha256}.png`));
   assert.ok(uploadBody.cape_url.endsWith(`/textures/cape/${uploadBody.cape_sha256}.png`));
+
+  // GET /me/skin now returns the persisted skin and cape URLs
+  const savedGet = await app.inject({
+    method: "GET",
+    url: "/me/skin",
+    headers: authHeader,
+  });
+  assert.equal(savedGet.statusCode, 200);
+  const savedGetBody = savedGet.json();
+  assert.equal(savedGetBody.skin_model, "slim");
+  assert.equal(savedGetBody.skin_url, uploadBody.skin_url);
+  assert.equal(savedGetBody.cape_url, uploadBody.cape_url);
+  assert.ok(typeof savedGetBody.updated_at === "string");
 
   // GET /textures/skin/:sha256.png & /textures/cape/:sha256.png serve PNG with immutable cache headers
   const skinGet = await app.inject({

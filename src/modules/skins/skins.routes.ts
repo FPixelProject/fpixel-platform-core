@@ -9,6 +9,33 @@ export function registerSkinRoutes(
   skinsService: SkinsService,
   authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>,
 ): void {
+  app.get(
+    "/me/skin",
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const authUser = request.authUser!;
+      const row = await skinsService.getSkinByUuid(authUser.fpixel_uuid);
+      if (!row) {
+        return reply.status(200).send({
+          skin_model: "classic",
+          skin_url: null,
+          cape_url: null,
+          updated_at: null,
+        });
+      }
+      const updatedAt =
+        row.updated_at instanceof Date
+          ? row.updated_at.toISOString()
+          : new Date(row.updated_at).toISOString();
+      return reply.status(200).send({
+        skin_model: row.skin_model,
+        skin_url: skinsService.buildSkinUrl(row.skin_sha256),
+        cape_url: row.cape_sha256 ? skinsService.buildCapeUrl(row.cape_sha256) : null,
+        updated_at: updatedAt,
+      });
+    },
+  );
+
   app.put(
     "/me/skin",
     { preHandler: authenticate },
