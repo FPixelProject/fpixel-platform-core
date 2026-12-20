@@ -52,6 +52,7 @@ export interface AppConfig {
   internalV2: {
     apiKey?: string;
   };
+  serverEngineUrl: string;
 }
 
 function intEnv(name: string, fallback: number): number {
@@ -139,5 +140,9 @@ export function loadConfig(): AppConfig {
     internalV2: {
       apiKey: process.env.INTERNAL_V2_API_KEY?.trim() || undefined,
     },
+    serverEngineUrl: strEnv("SERVER_ENGINE_URL", "http://fpixel-local-server-engine:3001").replace(
+      /\/+$/,
+      "",
+    ),
   };
 }

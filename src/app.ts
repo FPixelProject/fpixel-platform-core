@@ -7,7 +7,11 @@ import type { RedisClient } from "./db/redis.js";
 import { createAuthenticateGuard } from "./middleware/authenticate.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
+import { registerFriendsRoutes } from "./modules/friends/friends.routes.js";
+import { registerMapsRoutes } from "./modules/maps/maps.routes.js";
 import { registerPreferencesRoutes } from "./modules/preferences/preferences.routes.js";
+import { registerProfileRoutes } from "./modules/profile/profile.routes.js";
+import { registerCloudWorldsRoutes } from "./modules/worlds/cloud-worlds.routes.js";
 import { PreferencesService } from "./modules/preferences/preferences.service.js";
 import { registerSkinRoutes } from "./modules/skins/skins.routes.js";
 import { SkinsService } from "./modules/skins/skins.service.js";
@@ -99,6 +103,10 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
   registerAuthRoutes(app, authService);
   registerYggdrasilRoutes(app, yggdrasilService);
   registerPreferencesRoutes(app, preferencesService, authenticate);
+  registerProfileRoutes(app, deps.db, authenticate);
+  registerCloudWorldsRoutes(app, deps.db, deps.redis, authenticate, deps.config.serverEngineUrl);
+  registerFriendsRoutes(app, deps.db, authenticate);
+  registerMapsRoutes(app, deps.db, authenticate);
   registerSkinRoutes(app, skinsService, authenticate);
   registerV2MigrationRoutes(app, v2ClaimService, internalApiKeyGuard);
 

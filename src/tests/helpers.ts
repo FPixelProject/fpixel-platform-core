@@ -67,6 +67,7 @@ export interface StoredVaultItem {
   container_type: "survival_inventory" | "ender_chest" | "player_world";
   data_version: number;
   items_json: string;
+  claimed_at?: Date | null;
 }
 
 export interface StoredPlayerSkin {
@@ -79,10 +80,53 @@ export interface StoredPlayerSkin {
   updated_at: Date;
 }
 
+export interface StoredCloudWorld {
+  world_id: string;
+  owner_fpixel_uuid: string;
+  name: string;
+  description: string | null;
+  template_id: string;
+  state: "sleeping" | "starting" | "active" | "saving";
+  max_players: number;
+  idle_sleep_seconds: number;
+  members_json: string;
+  storage_size_bytes: number;
+  connect_host?: string | null;
+  connect_port?: number | null;
+  container_id?: string | null;
+  last_active_at: Date;
+  created_at: Date;
+}
+
+export interface StoredMinigameMap {
+  map_id: string;
+  owner_fpixel_uuid: string;
+  name: string;
+  gamemode: string;
+  min_players: number;
+  max_players: number;
+  status: "draft" | "in_review" | "approved" | "rejected";
+  markers_json: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface StoredFriendship {
+  id: string;
+  requester_fpixel_uuid: string;
+  addressee_fpixel_uuid: string;
+  status: "pending" | "accepted" | "declined";
+  created_at: Date;
+  updated_at: Date;
+}
+
 export class InMemoryDatabase implements DatabasePool {
   public accounts: StoredAccount[] = [];
   public preferences: StoredPreferences[] = [];
   public linkedClients: StoredLinkedClient[] = [];
+  public cloudWorlds: StoredCloudWorld[] = [];
+  public minigameMaps: StoredMinigameMap[] = [];
+  public friendships: StoredFriendship[] = [];
   public skins = new Map<string, StoredPlayerSkin>();
   public profilesV3 = new Map<string, StoredPlayerProfileV3>();
   public inventoriesV3 = new Map<string, StoredPlayerInventoryV3>();
@@ -125,6 +169,21 @@ export class InMemoryDatabase implements DatabasePool {
           a.username.toLowerCase() === p2.toLowerCase(),
       );
       return [hit.slice(0, 1) as unknown as T[], []];
+    }
+
+    if (
+      normalized.startsWith(
+        "SELECT fpixel_uuid, username FROM fpixel_accounts WHERE fpixel_uuid = ? OR LOWER(username) = LOWER(?)",
+      )
+    ) {
+      const [id, name] = params as [string, string];
+      const hit = this.accounts.filter(
+        (a) => a.fpixel_uuid === id || a.username.toLowerCase() === name.toLowerCase(),
+      );
+      return [
+        hit.slice(0, 1).map((a) => ({ fpixel_uuid: a.fpixel_uuid, username: a.username })) as unknown as T[],
+        [],
+      ];
     }
 
     if (
@@ -227,6 +286,140 @@ export class InMemoryDatabase implements DatabasePool {
       const [sha] = params as [string];
       const hit = Array.from(this.skins.values()).find((s) => s.cape_sha256 === sha);
       return [(hit ? [{ cape_png_base64: hit.cape_png_base64 }] : []) as unknown as T[], []];
+    }
+
+    if (
+      normalized.includes(
+        "FROM fpixel_accounts a LEFT JOIN player_profiles_v3 p ON p.fpixel_uuid = a.fpixel_uuid WHERE a.fpixel_uuid IN",
+      )
+    ) {
+      const uuidSet = new Set(params as string[]);
+      const rows = this.accounts
+        .filter((a) => uuidSet.has(a.fpixel_uuid))
+        .map((a) => {
+          const profile = this.profilesV3.get(a.fpixel_uuid);
+          return {
+            fpixel_uuid: a.fpixel_uuid,
+            username: a.username,
+            email: a.email,
+            rank_id: profile?.rank_id ?? null,
+            rank_weight: profile?.rank_weight ?? null,
+          };
+        });
+      return [rows as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM fpixel_accounts a LEFT JOIN player_profiles_v3 p")) {
+      const [uuid] = params as [string];
+      const account = this.accounts.find((a) => a.fpixel_uuid === uuid);
+      if (!account) {
+        return [[] as unknown as T[], []];
+      }
+      const profile = this.profilesV3.get(uuid);
+      return [
+        [
+          {
+            fpixel_uuid: account.fpixel_uuid,
+            username: account.username,
+            email: account.email,
+            created_at: account.created_at,
+            rank_id: profile?.rank_id ?? null,
+            rank_weight: profile?.rank_weight ?? null,
+            coins: profile?.coins ?? null,
+            level: profile?.level ?? null,
+            experience: profile?.experience ?? null,
+            stats_json: profile?.stats_json ?? null,
+          },
+        ] as unknown as T[],
+        [],
+      ];
+    }
+
+    if (normalized.includes("FROM migration_vault_items WHERE fpixel_uuid = ?")) {
+      const [uuid] = params as [string];
+      const items = this.vaultItems.filter((v) => v.fpixel_uuid === uuid);
+      const unclaimed = items.filter((v) => !v.claimed_at).length;
+      return [[{ total: items.length, unclaimed }] as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM friendships WHERE id = ?")) {
+      const [id] = params as [string];
+      const hit = this.friendships.filter((f) => f.id === id);
+      return [hit.slice(0, 1) as unknown as T[], []];
+    }
+
+    if (
+      normalized.includes(
+        "FROM friendships WHERE (requester_fpixel_uuid = ? OR addressee_fpixel_uuid = ?) AND status IN ('pending', 'accepted')",
+      )
+    ) {
+      const [me] = params as [string, string];
+      const hit = this.friendships
+        .filter(
+          (f) =>
+            (f.requester_fpixel_uuid === me || f.addressee_fpixel_uuid === me) &&
+            (f.status === "pending" || f.status === "accepted"),
+        )
+        .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime());
+      return [hit as unknown as T[], []];
+    }
+
+    if (
+      normalized.includes(
+        "FROM friendships WHERE (requester_fpixel_uuid = ? AND addressee_fpixel_uuid = ?) OR (requester_fpixel_uuid = ? AND addressee_fpixel_uuid = ?)",
+      )
+    ) {
+      const [a, b] = params as [string, string, string, string];
+      const hit = this.friendships.filter(
+        (f) =>
+          (f.requester_fpixel_uuid === a && f.addressee_fpixel_uuid === b) ||
+          (f.requester_fpixel_uuid === b && f.addressee_fpixel_uuid === a),
+      );
+      return [hit.slice(0, 1) as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM minigame_maps WHERE map_id = ?")) {
+      const [mapId] = params as [string];
+      const hit = this.minigameMaps.filter((m) => m.map_id === mapId);
+      return [hit.slice(0, 1) as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM minigame_maps WHERE owner_fpixel_uuid = ? AND gamemode = ?")) {
+      const [ownerUuid, gamemode] = params as [string, string];
+      const hit = this.minigameMaps
+        .filter((m) => m.owner_fpixel_uuid === ownerUuid && m.gamemode === gamemode)
+        .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime());
+      return [hit as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM minigame_maps WHERE owner_fpixel_uuid = ?")) {
+      const [ownerUuid] = params as [string];
+      const hit = this.minigameMaps
+        .filter((m) => m.owner_fpixel_uuid === ownerUuid)
+        .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime());
+      return [hit as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM cloud_worlds WHERE world_id = ?")) {
+      const [worldId] = params as [string];
+      const hit = this.cloudWorlds.filter((w) => w.world_id === worldId);
+      return [hit.slice(0, 1) as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM cloud_worlds WHERE owner_fpixel_uuid = ?")) {
+      const [ownerUuid, memberUuid] = params as [string, string];
+      const hit = this.cloudWorlds
+        .filter((w) => {
+          if (w.owner_fpixel_uuid === ownerUuid) return true;
+          try {
+            const members = JSON.parse(w.members_json) as Array<{ fpixel_uuid?: string }>;
+            return members.some((m) => m.fpixel_uuid === memberUuid);
+          } catch {
+            return false;
+          }
+        })
+        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
+      return [hit as unknown as T[], []];
     }
 
     return [[] as unknown as T[], []];
@@ -440,6 +633,140 @@ export class InMemoryDatabase implements DatabasePool {
         cape_png_base64,
         updated_at,
       });
+    } else if (normalized.startsWith("INSERT INTO friendships")) {
+      const [id, requester_fpixel_uuid, addressee_fpixel_uuid, created_at, updated_at] = params as [
+        string,
+        string,
+        string,
+        Date,
+        Date,
+      ];
+      this.friendships.push({
+        id,
+        requester_fpixel_uuid,
+        addressee_fpixel_uuid,
+        status: "pending",
+        created_at,
+        updated_at,
+      });
+    } else if (normalized.startsWith("UPDATE friendships SET status = 'accepted'")) {
+      const [id] = params as [string];
+      const row = this.friendships.find((f) => f.id === id);
+      if (row) {
+        row.status = "accepted";
+        row.updated_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE friendships SET status = 'declined'")) {
+      const [id] = params as [string];
+      const row = this.friendships.find((f) => f.id === id);
+      if (row) {
+        row.status = "declined";
+        row.updated_at = new Date();
+      }
+    } else if (
+      normalized.startsWith(
+        "UPDATE friendships SET requester_fpixel_uuid = ?, addressee_fpixel_uuid = ?, status = 'pending'",
+      )
+    ) {
+      const [requester, addressee, id] = params as [string, string, string];
+      const row = this.friendships.find((f) => f.id === id);
+      if (row) {
+        row.requester_fpixel_uuid = requester;
+        row.addressee_fpixel_uuid = addressee;
+        row.status = "pending";
+        row.updated_at = new Date();
+      }
+    } else if (normalized.startsWith("DELETE FROM friendships WHERE status = 'accepted'")) {
+      const [a, b] = params as [string, string, string, string];
+      const before = this.friendships.length;
+      this.friendships = this.friendships.filter(
+        (f) =>
+          !(
+            f.status === "accepted" &&
+            ((f.requester_fpixel_uuid === a && f.addressee_fpixel_uuid === b) ||
+              (f.requester_fpixel_uuid === b && f.addressee_fpixel_uuid === a))
+          ),
+      );
+      return [{ affectedRows: before - this.friendships.length } as ResultSetHeader, []];
+    } else if (normalized.startsWith("INSERT INTO minigame_maps")) {
+      const [
+        map_id,
+        owner_fpixel_uuid,
+        name,
+        gamemode,
+        min_players,
+        max_players,
+        markers_json,
+        created_at,
+        updated_at,
+      ] = params as [string, string, string, string, number, number, string, Date, Date];
+      this.minigameMaps.push({
+        map_id,
+        owner_fpixel_uuid,
+        name,
+        gamemode,
+        min_players,
+        max_players,
+        status: "draft",
+        markers_json,
+        created_at,
+        updated_at,
+      });
+    } else if (normalized.startsWith("UPDATE minigame_maps SET status = 'in_review'")) {
+      const [mapId] = params as [string];
+      const map = this.minigameMaps.find((m) => m.map_id === mapId);
+      if (map) {
+        map.status = "in_review";
+        map.updated_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE cloud_worlds SET state = 'active', connect_host = ?")) {
+      const [host, port, containerId, worldId] = params as [
+        string | null,
+        number | null,
+        string | null,
+        string,
+      ];
+      const world = this.cloudWorlds.find((w) => w.world_id === worldId);
+      if (world) {
+        world.state = "active";
+        world.connect_host = host;
+        world.connect_port = port;
+        world.container_id = containerId;
+        world.last_active_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE cloud_worlds SET state = 'sleeping', connect_host = NULL")) {
+      const [worldId] = params as [string];
+      const world = this.cloudWorlds.find((w) => w.world_id === worldId);
+      if (world) {
+        world.state = "sleeping";
+        world.connect_host = null;
+        world.connect_port = null;
+        world.container_id = null;
+        world.last_active_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE cloud_worlds SET state = '")) {
+      const stateMatch = normalized.match(/SET state = '([a-z]+)'/);
+      const [worldId] = params as [string];
+      const world = this.cloudWorlds.find((w) => w.world_id === worldId);
+      if (world && stateMatch) {
+        world.state = stateMatch[1] as StoredCloudWorld["state"];
+        world.last_active_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE cloud_worlds SET ")) {
+      const setMatch = normalized.match(/^UPDATE cloud_worlds SET (.+) WHERE world_id = \?$/);
+      const worldId = params[params.length - 1] as string;
+      const world = this.cloudWorlds.find((w) => w.world_id === worldId);
+      if (world && setMatch) {
+        const assignments = setMatch[1].split(",").map((s) => s.trim());
+        assignments.forEach((assign, idx) => {
+          const col = assign.split("=")[0].trim();
+          const val = params[idx];
+          if (col === "name" && typeof val === "string") world.name = val;
+          else if (col === "description") world.description = (val as string | null) ?? null;
+          else if (col === "max_players") world.max_players = Number(val);
+          else if (col === "idle_sleep_seconds") world.idle_sleep_seconds = Number(val);
+        });
+      }
     }
 
     return [{ affectedRows: 1 } as ResultSetHeader, []];
@@ -590,6 +917,7 @@ export function createTestConfig(overrides?: Partial<AppConfig>): AppConfig {
     internalV2: {
       apiKey: "test-internal-v2-api-key-32-chars!",
     },
+    serverEngineUrl: "",
     ...overrides,
   };
 }
