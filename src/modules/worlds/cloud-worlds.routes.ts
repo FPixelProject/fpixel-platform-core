@@ -358,12 +358,15 @@ async function waitForMinecraftSlp(
     const ok = await new Promise<boolean>((resolve) => {
       const socket = net.createConnection({ host, port });
       let done = false;
+      let attemptTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (result: boolean) => {
         if (done) return;
         done = true;
+        if (attemptTimer) clearTimeout(attemptTimer);
         socket.destroy();
         resolve(result);
       };
+      attemptTimer = setTimeout(() => finish(false), 2500);
       socket.setTimeout(2000);
       socket.on("connect", () => {
         socket.write(ping);
@@ -371,6 +374,8 @@ async function waitForMinecraftSlp(
       socket.on("data", (chunk) => {
         finish(chunk.length > 0);
       });
+      socket.on("end", () => finish(false));
+      socket.on("close", () => finish(false));
       socket.on("timeout", () => finish(false));
       socket.on("error", () => finish(false));
     });
