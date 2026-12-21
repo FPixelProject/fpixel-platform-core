@@ -157,7 +157,8 @@ export class GitMapPackagePublisher implements MapPackagePublisher {
       return false;
     }
     const buildDir = path.join(this.cloudWorldsDir, buildWorldId);
-    if (fs.existsSync(buildDir)) {
+    const overworldDir = path.join(buildDir, "world", "dimensions", "minecraft", "overworld");
+    if (fs.existsSync(path.join(overworldDir, "region"))) {
       return false;
     }
     const portedDir = path.join(this.cloudWorldsDir, "minigame-maps", mapId);
@@ -165,7 +166,20 @@ export class GitMapPackagePublisher implements MapPackagePublisher {
       return false;
     }
     try {
-      safeCopyDir(portedDir, buildDir);
+      fs.rmSync(overworldDir, { recursive: true, force: true });
+      fs.mkdirSync(path.dirname(overworldDir), { recursive: true });
+      fs.cpSync(portedDir, overworldDir, {
+        recursive: true,
+        filter: (src) => {
+          const base = path.basename(src);
+          return base !== "session.lock" && base !== "uid.dat" && base !== "map_meta.json";
+        },
+      });
+      const metaSrc = path.join(portedDir, "map_meta.json");
+      if (fs.existsSync(metaSrc)) {
+        fs.mkdirSync(buildDir, { recursive: true });
+        fs.copyFileSync(metaSrc, path.join(buildDir, "map_meta.json"));
+      }
       return true;
     } catch {
       return false;
@@ -232,6 +246,17 @@ export class GitMapPackagePublisher implements MapPackagePublisher {
       return null;
     }
     if (buildWorldId) {
+      const overworldCandidate = path.join(
+        this.cloudWorldsDir,
+        buildWorldId,
+        "world",
+        "dimensions",
+        "minecraft",
+        "overworld",
+      );
+      if (fs.existsSync(overworldCandidate)) {
+        return overworldCandidate;
+      }
       const candidate = path.join(this.cloudWorldsDir, buildWorldId);
       if (fs.existsSync(candidate)) {
         return candidate;
