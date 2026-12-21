@@ -359,7 +359,7 @@ async function notifyServerEngine(
   path: string,
   authorizationHeader?: string,
   body: Record<string, unknown> = {},
-): Promise<{ ok: boolean; data?: Record<string, unknown> }> {
+): Promise<{ ok: boolean; status?: number; data?: Record<string, unknown> }> {
   if (!serverEngineUrl) {
     return { ok: false };
   }
@@ -380,13 +380,13 @@ async function notifyServerEngine(
     });
     clearTimeout(timer);
     if (!response.ok) {
-      return { ok: false };
+      return { ok: false, status: response.status };
     }
     try {
       const data = (await response.json()) as Record<string, unknown>;
-      return { ok: true, data };
+      return { ok: true, status: response.status, data };
     } catch {
-      return { ok: true };
+      return { ok: true, status: response.status };
     }
   } catch {
     return { ok: false };
@@ -862,19 +862,6 @@ export function registerCloudWorldsRoutes(
         });
       }
 
-      const [consumeHeader] = await db.execute(
-        `UPDATE world_guest_invites
-            SET status = 'consumed', consumed_at = CURRENT_TIMESTAMP(3)
-          WHERE invite_id = ? AND status = 'pending'`,
-        [inviteId],
-      );
-      if (consumeHeader.affectedRows === 0) {
-        return reply.status(410).send({
-          error: "INVITE_ALREADY_USED",
-          message: "This one-time guest invite has already been used or revoked",
-        });
-      }
-
       const existing = await fetchRawWorldById(db, invite.world_id);
       if (!existing) {
         return reply.status(404).send({
@@ -893,6 +880,26 @@ export function registerCloudWorldsRoutes(
         authHeader,
         { guest_tunnel: true },
       );
+
+      if (engineResult.status === 409) {
+        return reply.status(409).send({
+          error: "HOST_WORLD_OFFLINE",
+          message: "Host's local singleplayer world is not running right now.",
+        });
+      }
+
+      const [consumeHeader] = await db.execute(
+        `UPDATE world_guest_invites
+            SET status = 'consumed', consumed_at = CURRENT_TIMESTAMP(3)
+          WHERE invite_id = ? AND status = 'pending'`,
+        [inviteId],
+      );
+      if (consumeHeader.affectedRows === 0) {
+        return reply.status(410).send({
+          error: "INVITE_ALREADY_USED",
+          message: "This one-time guest invite has already been used or revoked",
+        });
+      }
 
       const connectHost =
         typeof engineResult.data?.connect_host === "string"
@@ -941,15 +948,18 @@ export function registerCloudWorldsRoutes(
 
       let proxyTransferred = false;
       if (velocityProxy.controlUrl) {
-        if (existing.state !== "active") {
-          await waitForMinecraftSlp(containerName, 25565, 60_000);
+        const isLocalTunnel = containerId === "local-tunnel";
+        const proxyTargetHost = isLocalTunnel && connectHost ? connectHost : containerName;
+        const proxyTargetPort = isLocalTunnel && connectPort ? connectPort : 25565;
+        if (!isLocalTunnel && existing.state !== "active") {
+          await waitForMinecraftSlp(proxyTargetHost, proxyTargetPort, 60_000);
         }
         const transferRes = await notifyVelocityProxy(velocityProxy, "/internal/players/transfer", {
           fpixel_uuid: guestUuid,
           username: request.authUser!.username,
           world_id: existing.world_id,
-          host: containerName,
-          port: 25565,
+          host: proxyTargetHost,
+          port: proxyTargetPort,
         });
         proxyTransferred = transferRes.ok && transferRes.data?.transferred === true;
       }
@@ -1099,15 +1109,18 @@ export function registerCloudWorldsRoutes(
 
     let proxyTransferred = false;
     if (velocityProxy.controlUrl) {
-      if (existing.state !== "active") {
-        await waitForMinecraftSlp(containerName, 25565, 60_000);
+      const isLocalTunnel = containerId === "local-tunnel";
+      const proxyTargetHost = isLocalTunnel && connectHost ? connectHost : containerName;
+      const proxyTargetPort = isLocalTunnel && connectPort ? connectPort : 25565;
+      if (!isLocalTunnel && existing.state !== "active") {
+        await waitForMinecraftSlp(proxyTargetHost, proxyTargetPort, 60_000);
       }
       const transferRes = await notifyVelocityProxy(velocityProxy, "/internal/players/transfer", {
         fpixel_uuid: fpixelUuid,
         username: request.authUser!.username,
         world_id: worldId,
-        host: containerName,
-        port: 25565,
+        host: proxyTargetHost,
+        port: proxyTargetPort,
       });
       proxyTransferred = transferRes.ok && transferRes.data?.transferred === true;
     }
