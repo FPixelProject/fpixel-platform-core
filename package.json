@@ -11,7 +11,8 @@
     "start": "node dist/index.js",
     "test": "npm run build && node --test dist/tests/*.test.js",
     "sync:contracts": "node scripts/sync-contracts.mjs",
-    "migrate:v2": "tsx v2-migration/cli.ts"
+    "migrate:v2": "tsx v2-migration/cli.ts",
+    "migrate:v2:maps": "tsx v2-migration/import-maps.ts"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
