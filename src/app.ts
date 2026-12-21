@@ -8,6 +8,7 @@ import { createAuthenticateGuard } from "./middleware/authenticate.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { registerFriendsRoutes } from "./modules/friends/friends.routes.js";
+import { GitMapPackagePublisher } from "./modules/maps/map-publisher.js";
 import { registerMapsRoutes } from "./modules/maps/maps.routes.js";
 import { registerPreferencesRoutes } from "./modules/preferences/preferences.routes.js";
 import { registerProfileRoutes } from "./modules/profile/profile.routes.js";
@@ -113,7 +114,14 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     deps.config.velocityProxy,
   );
   registerFriendsRoutes(app, deps.db, authenticate);
-  registerMapsRoutes(app, deps.db, authenticate);
+  const mapPublisher = deps.config.playerMaps.repoDir
+    ? new GitMapPackagePublisher({
+        repoDir: deps.config.playerMaps.repoDir,
+        cloudWorldsDir: deps.config.playerMaps.cloudWorldsDir,
+        autoPush: deps.config.playerMaps.autoPush,
+      })
+    : undefined;
+  registerMapsRoutes(app, deps.db, authenticate, internalApiKeyGuard, mapPublisher);
   registerSkinRoutes(app, skinsService, authenticate);
   registerV2MigrationRoutes(app, v2ClaimService, internalApiKeyGuard);
 

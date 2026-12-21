@@ -58,6 +58,11 @@ export interface AppConfig {
     internalApiKey?: string;
   };
   serverEngineUrl: string;
+  playerMaps: {
+    repoDir: string;
+    cloudWorldsDir: string;
+    autoPush: boolean;
+  };
 }
 
 function intEnv(name: string, fallback: number): number {
@@ -154,5 +159,12 @@ export function loadConfig(): AppConfig {
       /\/+$/,
       "",
     ),
+    playerMaps: {
+      repoDir: process.env.PLAYER_MAPS_REPO_DIR?.trim() || "",
+      cloudWorldsDir: process.env.CLOUD_WORLDS_STORAGE_DIR?.trim() || "",
+      autoPush: !["0", "false", "no", "off"].includes(
+        (process.env.PLAYER_MAPS_AUTO_PUSH ?? "true").trim().toLowerCase(),
+      ),
+    },
   };
 }

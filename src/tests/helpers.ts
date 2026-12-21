@@ -104,11 +104,20 @@ export interface StoredCloudWorld {
 export interface StoredMinigameMap {
   map_id: string;
   owner_fpixel_uuid: string;
+  build_world_id: string | null;
   name: string;
   gamemode: string;
   min_players: number;
   max_players: number;
   status: "draft" | "in_review" | "approved" | "rejected";
+  stage: "building" | "submitted" | "live";
+  live_version: number;
+  live_package_sha256: string | null;
+  live_package_path: string | null;
+  secondary_map_id: string | null;
+  secondary_status: "in_review" | "rejected" | null;
+  secondary_package_sha256: string | null;
+  secondary_package_path: string | null;
   markers_json: string;
   created_at: Date;
   updated_at: Date;
@@ -736,6 +745,7 @@ export class InMemoryDatabase implements DatabasePool {
       const [
         map_id,
         owner_fpixel_uuid,
+        build_world_id,
         name,
         gamemode,
         min_players,
@@ -743,24 +753,92 @@ export class InMemoryDatabase implements DatabasePool {
         markers_json,
         created_at,
         updated_at,
-      ] = params as [string, string, string, string, number, number, string, Date, Date];
+      ] = params as [string, string, string | null, string, string, number, number, string, Date, Date];
       this.minigameMaps.push({
         map_id,
         owner_fpixel_uuid,
+        build_world_id: build_world_id ?? null,
         name,
         gamemode,
         min_players,
         max_players,
         status: "draft",
+        stage: "building",
+        live_version: 0,
+        live_package_sha256: null,
+        live_package_path: null,
+        secondary_map_id: null,
+        secondary_status: null,
+        secondary_package_sha256: null,
+        secondary_package_path: null,
         markers_json,
         created_at,
         updated_at,
       });
+    } else if (normalized.startsWith("UPDATE minigame_maps SET build_world_id = ?")) {
+      const [buildWorldId, mapId] = params as [string, string];
+      const map = this.minigameMaps.find((m) => m.map_id === mapId);
+      if (map) {
+        map.build_world_id = buildWorldId;
+        map.updated_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE minigame_maps SET secondary_map_id = ?, secondary_status = 'in_review'")) {
+      const [secondaryMapId, sha, pkgPath, mapId] = params as [string, string | null, string | null, string];
+      const map = this.minigameMaps.find((m) => m.map_id === mapId);
+      if (map) {
+        map.secondary_map_id = secondaryMapId;
+        map.secondary_status = "in_review";
+        map.secondary_package_sha256 = sha;
+        map.secondary_package_path = pkgPath;
+        map.updated_at = new Date();
+      }
     } else if (normalized.startsWith("UPDATE minigame_maps SET status = 'in_review'")) {
-      const [mapId] = params as [string];
+      const [sha, pkgPath, mapId] = params as [string | null, string | null, string];
       const map = this.minigameMaps.find((m) => m.map_id === mapId);
       if (map) {
         map.status = "in_review";
+        map.stage = "submitted";
+        map.secondary_map_id = null;
+        map.secondary_status = null;
+        map.secondary_package_sha256 = sha;
+        map.secondary_package_path = pkgPath;
+        map.updated_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE minigame_maps SET status = 'approved', stage = 'live'")) {
+      const [liveVersion, liveSha, livePath, mapId] = params as [number, string | null, string | null, string];
+      const map = this.minigameMaps.find((m) => m.map_id === mapId);
+      if (map) {
+        map.status = "approved";
+        map.stage = "live";
+        map.live_version = liveVersion;
+        map.live_package_sha256 = liveSha;
+        map.live_package_path = livePath;
+        map.secondary_map_id = null;
+        map.secondary_status = null;
+        map.secondary_package_sha256 = null;
+        map.secondary_package_path = null;
+        map.updated_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE minigame_maps SET secondary_map_id = NULL, secondary_status = 'rejected'")) {
+      const [mapId] = params as [string];
+      const map = this.minigameMaps.find((m) => m.map_id === mapId);
+      if (map) {
+        map.secondary_map_id = null;
+        map.secondary_status = "rejected";
+        map.secondary_package_sha256 = null;
+        map.secondary_package_path = null;
+        map.updated_at = new Date();
+      }
+    } else if (normalized.startsWith("UPDATE minigame_maps SET status = 'rejected', stage = 'building'")) {
+      const [mapId] = params as [string];
+      const map = this.minigameMaps.find((m) => m.map_id === mapId);
+      if (map) {
+        map.status = "rejected";
+        map.stage = "building";
+        map.secondary_map_id = null;
+        map.secondary_status = null;
+        map.secondary_package_sha256 = null;
+        map.secondary_package_path = null;
         map.updated_at = new Date();
       }
     } else if (normalized.startsWith("INSERT INTO cloud_worlds")) {
@@ -1046,6 +1124,11 @@ export function createTestConfig(overrides?: Partial<AppConfig>): AppConfig {
       internalApiKey: "test-internal-v2-api-key-32-chars!",
     },
     serverEngineUrl: "",
+    playerMaps: {
+      repoDir: "",
+      cloudWorldsDir: "",
+      autoPush: false,
+    },
     ...overrides,
   };
 }
