@@ -295,6 +295,7 @@ async function enrichWorlds(
   db: DatabasePool,
   redis: RedisClient,
   rawWorlds: RawCloudWorld[],
+  publicProxyAddress?: string,
 ): Promise<CleanCloudWorld[]> {
   if (rawWorlds.length === 0) {
     return [];
@@ -330,8 +331,11 @@ async function enrichWorlds(
     }
   }
 
+  const normalizedProxy = publicProxyAddress?.trim() || "";
   return withEndpoints.map((w) => ({
     ...w,
+    connect_address:
+      w.state === "active" && normalizedProxy ? normalizedProxy : w.connect_address,
     owner: toEnrichedUser(w.owner_fpixel_uuid, lookup),
     members: w.members.map((m) => ({
       ...toEnrichedUser(m.fpixel_uuid, lookup),
@@ -576,7 +580,7 @@ export function registerCloudWorldsRoutes(
     if (kindFilter) {
       rawWorlds = rawWorlds.filter((w) => w.world_kind === kindFilter);
     }
-    const worlds = await enrichWorlds(db, redis, rawWorlds);
+    const worlds = await enrichWorlds(db, redis, rawWorlds, velocityProxy.publicAddress);
     return reply.status(200).send({ worlds });
   });
 
@@ -973,7 +977,7 @@ export function registerCloudWorldsRoutes(
         container_id: containerId,
         last_active_at: new Date().toISOString(),
       };
-      const [updated] = await enrichWorlds(db, redis, [refreshed]);
+      const [updated] = await enrichWorlds(db, redis, [refreshed], velocityProxy.publicAddress);
 
       return reply.status(200).send({
         world: updated,
@@ -1134,7 +1138,7 @@ export function registerCloudWorldsRoutes(
       container_id: containerId,
       last_active_at: new Date().toISOString(),
     };
-    const [updated] = await enrichWorlds(db, redis, [refreshed]);
+    const [updated] = await enrichWorlds(db, redis, [refreshed], velocityProxy.publicAddress);
 
     return reply.status(200).send({
       world: updated,
@@ -1193,7 +1197,7 @@ export function registerCloudWorldsRoutes(
       container_id: null,
       last_active_at: new Date().toISOString(),
     };
-    const [updated] = await enrichWorlds(db, redis, [refreshed]);
+    const [updated] = await enrichWorlds(db, redis, [refreshed], velocityProxy.publicAddress);
 
     return reply.status(200).send({
       world: updated,
@@ -1290,7 +1294,7 @@ export function registerCloudWorldsRoutes(
     }
 
     const refreshed = (await fetchRawWorldById(db, worldId)) ?? existing;
-    const [updated] = await enrichWorlds(db, redis, [refreshed]);
+    const [updated] = await enrichWorlds(db, redis, [refreshed], velocityProxy.publicAddress);
 
     return reply.status(200).send({ world: updated });
   });
