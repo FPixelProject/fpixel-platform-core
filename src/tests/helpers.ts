@@ -87,10 +87,12 @@ export interface StoredCloudWorld {
   description: string | null;
   template_id: string;
   world_kind?: "realm" | "singleplayer";
+  world_seed?: string | null;
   state: "sleeping" | "starting" | "active" | "saving";
   max_players: number;
   idle_sleep_seconds: number;
   members_json: string;
+  settings_json?: string | null;
   storage_size_bytes: number;
   connect_host?: string | null;
   connect_port?: number | null;
@@ -769,7 +771,9 @@ export class InMemoryDatabase implements DatabasePool {
         description,
         template_id,
         world_kind,
+        world_seed,
         max_players,
+        settings_json,
         last_active_at,
         created_at,
       ] = params as [
@@ -779,7 +783,9 @@ export class InMemoryDatabase implements DatabasePool {
         string | null,
         string,
         "realm" | "singleplayer",
+        string | null,
         number,
+        string | null,
         Date,
         Date,
       ];
@@ -790,10 +796,12 @@ export class InMemoryDatabase implements DatabasePool {
         description,
         template_id,
         world_kind,
+        world_seed,
         state: "sleeping",
         max_players,
         idle_sleep_seconds: 300,
         members_json: "[]",
+        settings_json,
         storage_size_bytes: 0,
         last_active_at,
         created_at,
@@ -879,6 +887,7 @@ export class InMemoryDatabase implements DatabasePool {
           else if (col === "description") world.description = (val as string | null) ?? null;
           else if (col === "max_players") world.max_players = Number(val);
           else if (col === "idle_sleep_seconds") world.idle_sleep_seconds = Number(val);
+          else if (col === "settings_json") world.settings_json = (val as string | null) ?? null;
         });
       }
     }

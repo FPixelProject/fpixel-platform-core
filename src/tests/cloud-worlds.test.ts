@@ -269,7 +269,7 @@ describe("cloud-worlds REST endpoints", () => {
       const host = regHost.json() as { account: { fpixel_uuid: string }; session: { access_token: string } };
       const guest = regGuest.json() as { account: { fpixel_uuid: string }; session: { access_token: string } };
 
-      // Create Singleplayer world
+      // Create Singleplayer world with seed and settings
       const createRes = await app.inject({
         method: "POST",
         url: "/cloud-worlds",
@@ -278,12 +278,34 @@ describe("cloud-worlds REST endpoints", () => {
           name: "My Solo World",
           template_id: "survival_base",
           world_kind: "singleplayer",
+          seed: "67676969",
+          settings: { gamemode: "Survival", difficulty: "Hard", pvp: false },
         },
       });
       assert.equal(createRes.statusCode, 201);
-      const created = (createRes.json() as { world: { world_id: string; world_kind: string; name: string } }).world;
+      const created = (createRes.json() as {
+        world: {
+          world_id: string;
+          world_kind: string;
+          world_seed: string | null;
+          settings: { difficulty?: string; pvp?: boolean } | null;
+          name: string;
+        };
+      }).world;
       assert.equal(created.world_kind, "singleplayer");
+      assert.equal(created.world_seed, "67676969");
+      assert.equal(created.settings?.difficulty, "Hard");
+      assert.equal(created.settings?.pvp, false);
       assert.equal(created.name, "My Solo World");
+
+      // Plugins endpoint returns empty list when no plugins installed / engine disabled in test
+      const pluginsRes = await app.inject({
+        method: "GET",
+        url: `/cloud-worlds/${created.world_id}/plugins`,
+        headers: { authorization: `Bearer ${host.session.access_token}` },
+      });
+      assert.equal(pluginsRes.statusCode, 200);
+      assert.deepEqual(pluginsRes.json(), { plugins: [] });
 
       // Filter by ?kind=singleplayer
       const listSingle = await app.inject({

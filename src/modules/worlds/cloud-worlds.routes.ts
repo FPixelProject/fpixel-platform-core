@@ -30,6 +30,15 @@ export interface EnrichedCloudWorldMember extends EnrichedWorldUser {
   role: string;
 }
 
+export interface WorldSettingsPayload {
+  gamemode?: string;
+  difficulty?: string;
+  pvp?: boolean;
+  keep_inventory?: boolean;
+  mob_griefing?: boolean;
+  daylight_cycle?: boolean;
+}
+
 interface CloudWorldRow {
   world_id: string;
   owner_fpixel_uuid: string;
@@ -37,10 +46,12 @@ interface CloudWorldRow {
   description: string | null;
   template_id: string;
   world_kind?: WorldKind | null;
+  world_seed?: string | null;
   state: "sleeping" | "starting" | "active" | "saving";
   max_players: number;
   idle_sleep_seconds: number;
   members_json: string | CloudWorldMember[];
+  settings_json?: string | WorldSettingsPayload | null;
   storage_size_bytes: number | string;
   connect_host?: string | null;
   connect_port?: number | string | null;
@@ -94,10 +105,12 @@ export interface CleanCloudWorld {
   description: string | null;
   template_id: string;
   world_kind: WorldKind;
+  world_seed: string | null;
   state: "sleeping" | "starting" | "active" | "saving";
   max_players: number;
   idle_sleep_seconds: number;
   members: EnrichedCloudWorldMember[];
+  settings: WorldSettingsPayload | null;
   storage_size_bytes: number;
   connect_host: string | null;
   connect_port: number | null;
@@ -114,10 +127,12 @@ interface RawCloudWorld {
   description: string | null;
   template_id: string;
   world_kind: WorldKind;
+  world_seed: string | null;
   state: "sleeping" | "starting" | "active" | "saving";
   max_players: number;
   idle_sleep_seconds: number;
   members: CloudWorldMember[];
+  settings: WorldSettingsPayload | null;
   storage_size_bytes: number;
   connect_host: string | null;
   connect_port: number | null;
@@ -154,6 +169,27 @@ function parseMembers(raw: string | CloudWorldMember[]): CloudWorldMember[] {
   }
 }
 
+function parseSettings(raw: string | WorldSettingsPayload | null | undefined): WorldSettingsPayload | null {
+  if (!raw) return null;
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return null;
+    }
+    const obj = parsed as Record<string, unknown>;
+    return {
+      ...(typeof obj.gamemode === "string" ? { gamemode: obj.gamemode } : {}),
+      ...(typeof obj.difficulty === "string" ? { difficulty: obj.difficulty } : {}),
+      ...(typeof obj.pvp === "boolean" ? { pvp: obj.pvp } : {}),
+      ...(typeof obj.keep_inventory === "boolean" ? { keep_inventory: obj.keep_inventory } : {}),
+      ...(typeof obj.mob_griefing === "boolean" ? { mob_griefing: obj.mob_griefing } : {}),
+      ...(typeof obj.daylight_cycle === "boolean" ? { daylight_cycle: obj.daylight_cycle } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
 function parseRawWorld(row: CloudWorldRow): RawCloudWorld {
   const connectHost = row.connect_host ?? null;
   const connectPort =
@@ -166,10 +202,12 @@ function parseRawWorld(row: CloudWorldRow): RawCloudWorld {
     description: row.description ?? null,
     template_id: row.template_id,
     world_kind: row.world_kind === "singleplayer" ? "singleplayer" : "realm",
+    world_seed: typeof row.world_seed === "string" && row.world_seed.trim() ? row.world_seed.trim() : null,
     state: row.state,
     max_players: Number(row.max_players),
     idle_sleep_seconds: Number(row.idle_sleep_seconds),
     members: parseMembers(row.members_json),
+    settings: parseSettings(row.settings_json),
     storage_size_bytes: Number(row.storage_size_bytes),
     connect_host: connectHost,
     connect_port: validPort,
@@ -304,8 +342,8 @@ async function enrichWorlds(
 
 async function fetchRawWorldById(db: DatabasePool, worldId: string): Promise<RawCloudWorld | null> {
   const result = await db.query<CloudWorldRow>(
-    `SELECT world_id, owner_fpixel_uuid, name, description, template_id, world_kind, state,
-            max_players, idle_sleep_seconds, members_json, storage_size_bytes,
+    `SELECT world_id, owner_fpixel_uuid, name, description, template_id, world_kind, world_seed, state,
+            max_players, idle_sleep_seconds, members_json, settings_json, storage_size_bytes,
             connect_host, connect_port, container_id, last_active_at, created_at
        FROM cloud_worlds
       WHERE world_id = ?
@@ -525,8 +563,8 @@ export function registerCloudWorldsRoutes(
       query.kind === "singleplayer" || query.kind === "realm" ? query.kind : null;
 
     const result = await db.query<CloudWorldRow>(
-      `SELECT world_id, owner_fpixel_uuid, name, description, template_id, world_kind, state,
-              max_players, idle_sleep_seconds, members_json, storage_size_bytes,
+      `SELECT world_id, owner_fpixel_uuid, name, description, template_id, world_kind, world_seed, state,
+              max_players, idle_sleep_seconds, members_json, settings_json, storage_size_bytes,
               connect_host, connect_port, container_id, last_active_at, created_at
          FROM cloud_worlds
         WHERE owner_fpixel_uuid = ?
@@ -549,7 +587,9 @@ export function registerCloudWorldsRoutes(
       description?: unknown;
       template_id?: unknown;
       world_kind?: unknown;
+      seed?: unknown;
       max_players?: unknown;
+      settings?: unknown;
     };
 
     const name = typeof body.name === "string" ? body.name.trim() : "";
@@ -566,6 +606,11 @@ export function registerCloudWorldsRoutes(
         : "survival_base";
     const worldKind: WorldKind =
       body.world_kind === "realm" ? "realm" : "singleplayer";
+    const worldSeed =
+      typeof body.seed === "string" && body.seed.trim()
+        ? body.seed.trim().slice(0, 128)
+        : null;
+    const settingsObj = parseSettings(body.settings as WorldSettingsPayload | null | undefined);
     const defaultMaxPlayers = worldKind === "singleplayer" ? 4 : 8;
     const maxPlayers =
       body.max_players !== undefined && Number.isInteger(Number(body.max_players))
@@ -579,10 +624,22 @@ export function registerCloudWorldsRoutes(
 
     await db.execute(
       `INSERT INTO cloud_worlds
-         (world_id, owner_fpixel_uuid, name, description, template_id, world_kind, state,
-          max_players, idle_sleep_seconds, members_json, storage_size_bytes, last_active_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'sleeping', ?, 300, '[]', 0, ?, ?)`,
-      [worldId, fpixelUuid, name, description, templateId, worldKind, maxPlayers, now, now],
+         (world_id, owner_fpixel_uuid, name, description, template_id, world_kind, world_seed, state,
+          max_players, idle_sleep_seconds, members_json, settings_json, storage_size_bytes, last_active_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'sleeping', ?, 300, '[]', ?, 0, ?, ?)`,
+      [
+        worldId,
+        fpixelUuid,
+        name,
+        description,
+        templateId,
+        worldKind,
+        worldSeed,
+        maxPlayers,
+        settingsObj ? JSON.stringify(settingsObj) : null,
+        now,
+        now,
+      ],
     );
 
     const created = (await fetchRawWorldById(db, worldId)) ?? {
@@ -592,10 +649,12 @@ export function registerCloudWorldsRoutes(
       description,
       template_id: templateId,
       world_kind: worldKind,
+      world_seed: worldSeed,
       state: "sleeping" as const,
       max_players: maxPlayers,
       idle_sleep_seconds: 300,
       members: [],
+      settings: settingsObj,
       storage_size_bytes: 0,
       connect_host: null,
       connect_port: null,
@@ -606,6 +665,54 @@ export function registerCloudWorldsRoutes(
     };
     const [enriched] = await enrichWorlds(db, redis, [created]);
     return reply.status(201).send({ world: enriched });
+  });
+
+  app.get("/cloud-worlds/:worldId/plugins", { preHandler: authenticate }, async (request, reply) => {
+    const { worldId } = request.params as { worldId: string };
+    const fpixelUuid = request.authUser!.fpixel_uuid;
+
+    const existing = await fetchRawWorldById(db, worldId);
+    if (!existing) {
+      return reply.status(404).send({
+        error: "WORLD_NOT_FOUND",
+        message: "Cloud world not found",
+      });
+    }
+    if (!hasWorldAccess(existing, fpixelUuid)) {
+      return reply.status(403).send({
+        error: "FORBIDDEN",
+        message: "You do not have access to this world",
+      });
+    }
+
+    if (!serverEngineUrl) {
+      return reply.status(200).send({ plugins: [] });
+    }
+
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5_000);
+      const headers: Record<string, string> = {};
+      if (typeof request.headers.authorization === "string") {
+        headers.Authorization = request.headers.authorization;
+      }
+      const response = await fetch(
+        `${serverEngineUrl}/worlds/${encodeURIComponent(worldId)}/plugins`,
+        {
+          method: "GET",
+          headers,
+          signal: controller.signal,
+        },
+      );
+      clearTimeout(timer);
+      if (!response.ok) {
+        return reply.status(200).send({ plugins: [] });
+      }
+      const data = (await response.json()) as { plugins?: unknown[] };
+      return reply.status(200).send({ plugins: Array.isArray(data.plugins) ? data.plugins : [] });
+    } catch {
+      return reply.status(200).send({ plugins: [] });
+    }
   });
 
   app.post(
@@ -1103,6 +1210,7 @@ export function registerCloudWorldsRoutes(
       description?: unknown;
       max_players?: unknown;
       idle_sleep_seconds?: unknown;
+      settings?: unknown;
     };
 
     const setClauses: string[] = [];
@@ -1153,6 +1261,12 @@ export function registerCloudWorldsRoutes(
       }
       setClauses.push("idle_sleep_seconds = ?");
       values.push(idleSleep);
+    }
+
+    if (body.settings !== undefined) {
+      const settingsObj = parseSettings(body.settings as WorldSettingsPayload | null);
+      setClauses.push("settings_json = ?");
+      values.push(settingsObj ? JSON.stringify(settingsObj) : null);
     }
 
     if (setClauses.length > 0) {

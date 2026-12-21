@@ -17,6 +17,7 @@ test("migrator applies SQL migrations in order, is idempotent, and detects tampe
     "007_create_friendships.sql",
     "008_add_cloud_world_endpoint.sql",
     "009_singleplayer_and_guest_invites.sql",
+    "010_world_seed_and_settings.sql",
   ]);
   assert.deepEqual(first.skipped, []);
 
