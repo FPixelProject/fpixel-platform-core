@@ -86,6 +86,7 @@ export interface StoredCloudWorld {
   name: string;
   description: string | null;
   template_id: string;
+  world_kind?: "realm" | "singleplayer";
   state: "sleeping" | "starting" | "active" | "saving";
   max_players: number;
   idle_sleep_seconds: number;
@@ -120,11 +121,24 @@ export interface StoredFriendship {
   updated_at: Date;
 }
 
+export interface StoredGuestInvite {
+  invite_id: string;
+  world_id: string;
+  host_fpixel_uuid: string;
+  guest_fpixel_uuid: string;
+  tunnel_token: string;
+  status: "pending" | "consumed" | "revoked";
+  created_at: Date;
+  expires_at: Date;
+  consumed_at: Date | null;
+}
+
 export class InMemoryDatabase implements DatabasePool {
   public accounts: StoredAccount[] = [];
   public preferences: StoredPreferences[] = [];
   public linkedClients: StoredLinkedClient[] = [];
   public cloudWorlds: StoredCloudWorld[] = [];
+  public guestInvites: StoredGuestInvite[] = [];
   public minigameMaps: StoredMinigameMap[] = [];
   public friendships: StoredFriendship[] = [];
   public skins = new Map<string, StoredPlayerSkin>();
@@ -397,6 +411,34 @@ export class InMemoryDatabase implements DatabasePool {
       const hit = this.minigameMaps
         .filter((m) => m.owner_fpixel_uuid === ownerUuid)
         .sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime());
+      return [hit as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM fpixel_accounts WHERE fpixel_uuid IN")) {
+      const uuidSet = new Set(params as string[]);
+      const rows = this.accounts
+        .filter((a) => uuidSet.has(a.fpixel_uuid))
+        .map((a) => ({ fpixel_uuid: a.fpixel_uuid, username: a.username }));
+      return [rows as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM world_guest_invites WHERE invite_id = ?")) {
+      const [inviteId] = params as [string];
+      const hit = this.guestInvites.filter((i) => i.invite_id === inviteId);
+      return [hit.slice(0, 1) as unknown as T[], []];
+    }
+
+    if (normalized.includes("FROM world_guest_invites WHERE (guest_fpixel_uuid = ? OR host_fpixel_uuid = ?)")) {
+      const [myUuid] = params as [string, string];
+      const nowMs = Date.now();
+      const hit = this.guestInvites
+        .filter(
+          (i) =>
+            (i.guest_fpixel_uuid === myUuid || i.host_fpixel_uuid === myUuid) &&
+            i.status === "pending" &&
+            i.expires_at.getTime() > nowMs,
+        )
+        .sort((a, b) => b.created_at.getTime() - a.created_at.getTime());
       return [hit as unknown as T[], []];
     }
 
@@ -718,6 +760,78 @@ export class InMemoryDatabase implements DatabasePool {
       if (map) {
         map.status = "in_review";
         map.updated_at = new Date();
+      }
+    } else if (normalized.startsWith("INSERT INTO cloud_worlds")) {
+      const [
+        world_id,
+        owner_fpixel_uuid,
+        name,
+        description,
+        template_id,
+        world_kind,
+        max_players,
+        last_active_at,
+        created_at,
+      ] = params as [
+        string,
+        string,
+        string,
+        string | null,
+        string,
+        "realm" | "singleplayer",
+        number,
+        Date,
+        Date,
+      ];
+      this.cloudWorlds.push({
+        world_id,
+        owner_fpixel_uuid,
+        name,
+        description,
+        template_id,
+        world_kind,
+        state: "sleeping",
+        max_players,
+        idle_sleep_seconds: 300,
+        members_json: "[]",
+        storage_size_bytes: 0,
+        last_active_at,
+        created_at,
+      });
+    } else if (normalized.startsWith("INSERT INTO world_guest_invites")) {
+      const [
+        invite_id,
+        world_id,
+        host_fpixel_uuid,
+        guest_fpixel_uuid,
+        tunnel_token,
+        created_at,
+        expires_at,
+      ] = params as [string, string, string, string, string, Date, Date];
+      this.guestInvites.push({
+        invite_id,
+        world_id,
+        host_fpixel_uuid,
+        guest_fpixel_uuid,
+        tunnel_token,
+        status: "pending",
+        created_at,
+        expires_at,
+        consumed_at: null,
+      });
+    } else if (normalized.startsWith("UPDATE world_guest_invites SET status = 'consumed'")) {
+      const [inviteId] = params as [string];
+      const inv = this.guestInvites.find((i) => i.invite_id === inviteId && i.status === "pending");
+      if (!inv) {
+        return [{ affectedRows: 0 } as ResultSetHeader, []];
+      }
+      inv.status = "consumed";
+      inv.consumed_at = new Date();
+    } else if (normalized.startsWith("UPDATE world_guest_invites SET status = 'revoked'")) {
+      const [inviteId] = params as [string];
+      const inv = this.guestInvites.find((i) => i.invite_id === inviteId);
+      if (inv) {
+        inv.status = "revoked";
       }
     } else if (normalized.startsWith("UPDATE cloud_worlds SET state = 'active', connect_host = ?")) {
       const [host, port, containerId, worldId] = params as [

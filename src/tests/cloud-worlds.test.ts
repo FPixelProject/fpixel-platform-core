@@ -240,4 +240,127 @@ describe("cloud-worlds REST endpoints", () => {
       await app.close();
     }
   });
+
+  it("creates singleplayer worlds and enforces one-time guest tunnel invites", async () => {
+    const { app } = createTestApp();
+    try {
+      const regHost = await app.inject({
+        method: "POST",
+        url: "/auth/register",
+        payload: {
+          username: "HostPlayer",
+          email: "host@fpixel.test",
+          password: "StrongPassword123!",
+          device_id: "dev-host",
+          os: "macos",
+        },
+      });
+      const regGuest = await app.inject({
+        method: "POST",
+        url: "/auth/register",
+        payload: {
+          username: "GuestPlayer",
+          email: "guest@fpixel.test",
+          password: "StrongPassword123!",
+          device_id: "dev-guest",
+          os: "windows",
+        },
+      });
+      const host = regHost.json() as { account: { fpixel_uuid: string }; session: { access_token: string } };
+      const guest = regGuest.json() as { account: { fpixel_uuid: string }; session: { access_token: string } };
+
+      // Create Singleplayer world
+      const createRes = await app.inject({
+        method: "POST",
+        url: "/cloud-worlds",
+        headers: { authorization: `Bearer ${host.session.access_token}` },
+        payload: {
+          name: "My Solo World",
+          template_id: "survival_base",
+          world_kind: "singleplayer",
+        },
+      });
+      assert.equal(createRes.statusCode, 201);
+      const created = (createRes.json() as { world: { world_id: string; world_kind: string; name: string } }).world;
+      assert.equal(created.world_kind, "singleplayer");
+      assert.equal(created.name, "My Solo World");
+
+      // Filter by ?kind=singleplayer
+      const listSingle = await app.inject({
+        method: "GET",
+        url: "/cloud-worlds?kind=singleplayer",
+        headers: { authorization: `Bearer ${host.session.access_token}` },
+      });
+      assert.equal(listSingle.statusCode, 200);
+      assert.equal((listSingle.json() as { worlds: unknown[] }).worlds.length, 1);
+
+      // Guest cannot invite themselves / non-owner gets 403
+      const nonOwnerInv = await app.inject({
+        method: "POST",
+        url: `/cloud-worlds/${created.world_id}/guest-invite`,
+        headers: { authorization: `Bearer ${guest.session.access_token}` },
+        payload: { identifier: "HostPlayer" },
+      });
+      assert.equal(nonOwnerInv.statusCode, 403);
+
+      // Host sends 1x Guest tunnel invite
+      const invRes = await app.inject({
+        method: "POST",
+        url: `/cloud-worlds/${created.world_id}/guest-invite`,
+        headers: { authorization: `Bearer ${host.session.access_token}` },
+        payload: { identifier: "GuestPlayer" },
+      });
+      assert.equal(invRes.statusCode, 201);
+      const invite = (invRes.json() as { invite: { invite_id: string; status: string; world_name: string } }).invite;
+      assert.equal(invite.status, "pending");
+      assert.equal(invite.world_name, "My Solo World");
+
+      // Guest sees incoming invite
+      const guestList = await app.inject({
+        method: "GET",
+        url: "/guest-invites",
+        headers: { authorization: `Bearer ${guest.session.access_token}` },
+      });
+      assert.equal(guestList.statusCode, 200);
+      assert.equal((guestList.json() as { incoming: unknown[]; outgoing: unknown[] }).incoming.length, 1);
+
+      // First join consumes the invite
+      const firstJoin = await app.inject({
+        method: "POST",
+        url: `/guest-invites/${invite.invite_id}/join`,
+        headers: { authorization: `Bearer ${guest.session.access_token}` },
+      });
+      assert.equal(firstJoin.statusCode, 200);
+      assert.equal((firstJoin.json() as { tunnel_consumed: boolean }).tunnel_consumed, true);
+
+      // Second join is rejected (strictly 1-time use -> 410)
+      const secondJoin = await app.inject({
+        method: "POST",
+        url: `/guest-invites/${invite.invite_id}/join`,
+        headers: { authorization: `Bearer ${guest.session.access_token}` },
+      });
+      assert.equal(secondJoin.statusCode, 410);
+      assert.equal((secondJoin.json() as { error: string }).error, "INVITE_ALREADY_USED");
+
+      // Host sends another invite and revokes it
+      const inv2Res = await app.inject({
+        method: "POST",
+        url: `/cloud-worlds/${created.world_id}/guest-invite`,
+        headers: { authorization: `Bearer ${host.session.access_token}` },
+        payload: { friend_uuid: guest.account.fpixel_uuid },
+      });
+      assert.equal(inv2Res.statusCode, 201);
+      const invite2Id = (inv2Res.json() as { invite: { invite_id: string } }).invite.invite_id;
+
+      const revokeRes = await app.inject({
+        method: "POST",
+        url: `/guest-invites/${invite2Id}/revoke`,
+        headers: { authorization: `Bearer ${host.session.access_token}` },
+      });
+      assert.equal(revokeRes.statusCode, 200);
+      assert.equal((revokeRes.json() as { status: string }).status, "revoked");
+    } finally {
+      await app.close();
+    }
+  });
 });

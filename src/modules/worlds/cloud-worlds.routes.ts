@@ -1,7 +1,11 @@
+import crypto from "node:crypto";
 import net from "node:net";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { DatabasePool } from "../../db/mariadb.js";
 import type { RedisClient } from "../../db/redis.js";
+
+export type WorldKind = "realm" | "singleplayer";
+export type GuestInviteStatus = "pending" | "consumed" | "revoked";
 
 export interface VelocityProxyConfig {
   controlUrl: string;
@@ -32,6 +36,7 @@ interface CloudWorldRow {
   name: string;
   description: string | null;
   template_id: string;
+  world_kind?: WorldKind | null;
   state: "sleeping" | "starting" | "active" | "saving";
   max_players: number;
   idle_sleep_seconds: number;
@@ -42,6 +47,35 @@ interface CloudWorldRow {
   container_id?: string | null;
   last_active_at: Date | string;
   created_at: Date | string;
+}
+
+interface GuestInviteRow {
+  invite_id: string;
+  world_id: string;
+  host_fpixel_uuid: string;
+  guest_fpixel_uuid: string;
+  tunnel_token: string;
+  status: GuestInviteStatus;
+  created_at: Date | string;
+  expires_at: Date | string;
+  consumed_at: Date | string | null;
+}
+
+export interface EnrichedGuestInvite {
+  invite_id: string;
+  world_id: string;
+  world_name: string;
+  world_kind: WorldKind;
+  world_state: "sleeping" | "starting" | "active" | "saving";
+  host_fpixel_uuid: string;
+  host_username: string | null;
+  guest_fpixel_uuid: string;
+  guest_username: string | null;
+  tunnel_token: string;
+  status: GuestInviteStatus;
+  created_at: string;
+  expires_at: string;
+  consumed_at: string | null;
 }
 
 interface AccountProfileLookupRow {
@@ -59,6 +93,7 @@ export interface CleanCloudWorld {
   name: string;
   description: string | null;
   template_id: string;
+  world_kind: WorldKind;
   state: "sleeping" | "starting" | "active" | "saving";
   max_players: number;
   idle_sleep_seconds: number;
@@ -78,6 +113,7 @@ interface RawCloudWorld {
   name: string;
   description: string | null;
   template_id: string;
+  world_kind: WorldKind;
   state: "sleeping" | "starting" | "active" | "saving";
   max_players: number;
   idle_sleep_seconds: number;
@@ -129,6 +165,7 @@ function parseRawWorld(row: CloudWorldRow): RawCloudWorld {
     name: row.name,
     description: row.description ?? null,
     template_id: row.template_id,
+    world_kind: row.world_kind === "singleplayer" ? "singleplayer" : "realm",
     state: row.state,
     max_players: Number(row.max_players),
     idle_sleep_seconds: Number(row.idle_sleep_seconds),
@@ -267,7 +304,7 @@ async function enrichWorlds(
 
 async function fetchRawWorldById(db: DatabasePool, worldId: string): Promise<RawCloudWorld | null> {
   const result = await db.query<CloudWorldRow>(
-    `SELECT world_id, owner_fpixel_uuid, name, description, template_id, state,
+    `SELECT world_id, owner_fpixel_uuid, name, description, template_id, world_kind, state,
             max_players, idle_sleep_seconds, members_json, storage_size_bytes,
             connect_host, connect_port, container_id, last_active_at, created_at
        FROM cloud_worlds
@@ -283,6 +320,7 @@ async function notifyServerEngine(
   serverEngineUrl: string,
   path: string,
   authorizationHeader?: string,
+  body: Record<string, unknown> = {},
 ): Promise<{ ok: boolean; data?: Record<string, unknown> }> {
   if (!serverEngineUrl) {
     return { ok: false };
@@ -299,7 +337,7 @@ async function notifyServerEngine(
     const response = await fetch(`${serverEngineUrl}${path}`, {
       method: "POST",
       headers,
-      body: "{}",
+      body: JSON.stringify(body),
       signal: controller.signal,
     });
     clearTimeout(timer);
@@ -418,6 +456,60 @@ async function notifyVelocityProxy(
   }
 }
 
+const ALLOWED_TEMPLATES = new Set(["survival_base", "creative_plot", "void_arena"]);
+const GUEST_INVITE_TTL_MS = 30 * 60_000;
+
+async function enrichGuestInvites(
+  db: DatabasePool,
+  rows: GuestInviteRow[],
+): Promise<EnrichedGuestInvite[]> {
+  if (rows.length === 0) {
+    return [];
+  }
+  const userIds = Array.from(
+    new Set(rows.flatMap((r) => [r.host_fpixel_uuid, r.guest_fpixel_uuid])),
+  );
+  const worldIds = Array.from(new Set(rows.map((r) => r.world_id)));
+
+  const userMap = new Map<string, string>();
+  if (userIds.length > 0) {
+    const placeholders = userIds.map(() => "?").join(", ");
+    const accRes = await db.query<{ fpixel_uuid: string; username: string }>(
+      `SELECT fpixel_uuid, username FROM fpixel_accounts WHERE fpixel_uuid IN (${placeholders})`,
+      userIds,
+    );
+    for (const a of extractRows<{ fpixel_uuid: string; username: string }>(accRes)) {
+      userMap.set(a.fpixel_uuid, a.username);
+    }
+  }
+
+  const worldMap = new Map<string, RawCloudWorld>();
+  for (const wid of worldIds) {
+    const w = await fetchRawWorldById(db, wid);
+    if (w) worldMap.set(wid, w);
+  }
+
+  return rows.map((r) => {
+    const w = worldMap.get(r.world_id);
+    return {
+      invite_id: r.invite_id,
+      world_id: r.world_id,
+      world_name: w?.name ?? "Unknown World",
+      world_kind: w?.world_kind ?? "singleplayer",
+      world_state: w?.state ?? "sleeping",
+      host_fpixel_uuid: r.host_fpixel_uuid,
+      host_username: userMap.get(r.host_fpixel_uuid) ?? null,
+      guest_fpixel_uuid: r.guest_fpixel_uuid,
+      guest_username: userMap.get(r.guest_fpixel_uuid) ?? null,
+      tunnel_token: r.tunnel_token,
+      status: r.status,
+      created_at: toIso(r.created_at),
+      expires_at: toIso(r.expires_at),
+      consumed_at: r.consumed_at ? toIso(r.consumed_at) : null,
+    };
+  });
+}
+
 export function registerCloudWorldsRoutes(
   app: FastifyInstance,
   db: DatabasePool,
@@ -428,8 +520,12 @@ export function registerCloudWorldsRoutes(
 ): void {
   app.get("/cloud-worlds", { preHandler: authenticate }, async (request, reply) => {
     const fpixelUuid = request.authUser!.fpixel_uuid;
+    const query = (request.query ?? {}) as { kind?: string };
+    const kindFilter =
+      query.kind === "singleplayer" || query.kind === "realm" ? query.kind : null;
+
     const result = await db.query<CloudWorldRow>(
-      `SELECT world_id, owner_fpixel_uuid, name, description, template_id, state,
+      `SELECT world_id, owner_fpixel_uuid, name, description, template_id, world_kind, state,
               max_players, idle_sleep_seconds, members_json, storage_size_bytes,
               connect_host, connect_port, container_id, last_active_at, created_at
          FROM cloud_worlds
@@ -438,10 +534,379 @@ export function registerCloudWorldsRoutes(
         ORDER BY created_at DESC`,
       [fpixelUuid, fpixelUuid],
     );
-    const rawWorlds = extractRows<CloudWorldRow>(result).map(parseRawWorld);
+    let rawWorlds = extractRows<CloudWorldRow>(result).map(parseRawWorld);
+    if (kindFilter) {
+      rawWorlds = rawWorlds.filter((w) => w.world_kind === kindFilter);
+    }
     const worlds = await enrichWorlds(db, redis, rawWorlds);
     return reply.status(200).send({ worlds });
   });
+
+  app.post("/cloud-worlds", { preHandler: authenticate }, async (request, reply) => {
+    const fpixelUuid = request.authUser!.fpixel_uuid;
+    const body = (request.body ?? {}) as {
+      name?: unknown;
+      description?: unknown;
+      template_id?: unknown;
+      world_kind?: unknown;
+      max_players?: unknown;
+    };
+
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name || name.length > 64) {
+      return reply.status(400).send({
+        error: "INVALID_WORLD_NAME",
+        message: "World name must be between 1 and 64 characters",
+      });
+    }
+
+    const templateId =
+      typeof body.template_id === "string" && ALLOWED_TEMPLATES.has(body.template_id.trim())
+        ? body.template_id.trim()
+        : "survival_base";
+    const worldKind: WorldKind =
+      body.world_kind === "realm" ? "realm" : "singleplayer";
+    const defaultMaxPlayers = worldKind === "singleplayer" ? 4 : 8;
+    const maxPlayers =
+      body.max_players !== undefined && Number.isInteger(Number(body.max_players))
+        ? Math.min(64, Math.max(1, Number(body.max_players)))
+        : defaultMaxPlayers;
+    const description =
+      typeof body.description === "string" ? body.description.trim() || null : null;
+
+    const worldId = crypto.randomUUID();
+    const now = new Date();
+
+    await db.execute(
+      `INSERT INTO cloud_worlds
+         (world_id, owner_fpixel_uuid, name, description, template_id, world_kind, state,
+          max_players, idle_sleep_seconds, members_json, storage_size_bytes, last_active_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'sleeping', ?, 300, '[]', 0, ?, ?)`,
+      [worldId, fpixelUuid, name, description, templateId, worldKind, maxPlayers, now, now],
+    );
+
+    const created = (await fetchRawWorldById(db, worldId)) ?? {
+      world_id: worldId,
+      owner_fpixel_uuid: fpixelUuid,
+      name,
+      description,
+      template_id: templateId,
+      world_kind: worldKind,
+      state: "sleeping" as const,
+      max_players: maxPlayers,
+      idle_sleep_seconds: 300,
+      members: [],
+      storage_size_bytes: 0,
+      connect_host: null,
+      connect_port: null,
+      connect_address: null,
+      container_id: null,
+      last_active_at: now.toISOString(),
+      created_at: now.toISOString(),
+    };
+    const [enriched] = await enrichWorlds(db, redis, [created]);
+    return reply.status(201).send({ world: enriched });
+  });
+
+  app.post(
+    "/cloud-worlds/:worldId/guest-invite",
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const { worldId } = request.params as { worldId: string };
+      const hostUuid = request.authUser!.fpixel_uuid;
+
+      const world = await fetchRawWorldById(db, worldId);
+      if (!world) {
+        return reply.status(404).send({
+          error: "WORLD_NOT_FOUND",
+          message: "Cloud world not found",
+        });
+      }
+      if (world.owner_fpixel_uuid !== hostUuid) {
+        return reply.status(403).send({
+          error: "FORBIDDEN",
+          message: "Only the world owner can send a guest tunnel invite",
+        });
+      }
+
+      const body = (request.body ?? {}) as {
+        friend_uuid?: unknown;
+        identifier?: unknown;
+      };
+      const identifier =
+        typeof body.friend_uuid === "string" && body.friend_uuid.trim()
+          ? body.friend_uuid.trim()
+          : typeof body.identifier === "string"
+            ? body.identifier.trim()
+            : "";
+      if (!identifier) {
+        return reply.status(400).send({
+          error: "INVALID_GUEST",
+          message: "friend_uuid or identifier is required",
+        });
+      }
+
+      const targetRes = await db.query<{ fpixel_uuid: string; username: string }>(
+        `SELECT fpixel_uuid, username FROM fpixel_accounts WHERE fpixel_uuid = ? OR LOWER(username) = LOWER(?) LIMIT 1`,
+        [identifier, identifier],
+      );
+      const guest = extractRows<{ fpixel_uuid: string; username: string }>(targetRes)[0];
+      if (!guest) {
+        return reply.status(404).send({
+          error: "PLAYER_NOT_FOUND",
+          message: "Target player not found",
+        });
+      }
+      if (guest.fpixel_uuid === hostUuid) {
+        return reply.status(400).send({
+          error: "CANNOT_INVITE_SELF",
+          message: "You cannot send a guest invite to yourself",
+        });
+      }
+
+      const inviteId = crypto.randomUUID();
+      const tunnelToken = crypto.randomBytes(24).toString("hex");
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + GUEST_INVITE_TTL_MS);
+
+      await db.execute(
+        `INSERT INTO world_guest_invites
+           (invite_id, world_id, host_fpixel_uuid, guest_fpixel_uuid, tunnel_token, status, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
+        [inviteId, worldId, hostUuid, guest.fpixel_uuid, tunnelToken, now, expiresAt],
+      );
+
+      const [invite] = await enrichGuestInvites(db, [
+        {
+          invite_id: inviteId,
+          world_id: worldId,
+          host_fpixel_uuid: hostUuid,
+          guest_fpixel_uuid: guest.fpixel_uuid,
+          tunnel_token: tunnelToken,
+          status: "pending",
+          created_at: now,
+          expires_at: expiresAt,
+          consumed_at: null,
+        },
+      ]);
+
+      return reply.status(201).send({ invite });
+    },
+  );
+
+  app.get("/guest-invites", { preHandler: authenticate }, async (request, reply) => {
+    const myUuid = request.authUser!.fpixel_uuid;
+    const result = await db.query<GuestInviteRow>(
+      `SELECT invite_id, world_id, host_fpixel_uuid, guest_fpixel_uuid, tunnel_token, status,
+              created_at, expires_at, consumed_at
+         FROM world_guest_invites
+        WHERE (guest_fpixel_uuid = ? OR host_fpixel_uuid = ?)
+          AND status = 'pending'
+          AND expires_at > CURRENT_TIMESTAMP(3)
+        ORDER BY created_at DESC`,
+      [myUuid, myUuid],
+    );
+    const rows = extractRows<GuestInviteRow>(result);
+    const enriched = await enrichGuestInvites(db, rows);
+    return reply.status(200).send({
+      incoming: enriched.filter((i) => i.guest_fpixel_uuid === myUuid),
+      outgoing: enriched.filter((i) => i.host_fpixel_uuid === myUuid),
+    });
+  });
+
+  app.post(
+    "/guest-invites/:inviteId/join",
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const { inviteId } = request.params as { inviteId: string };
+      const guestUuid = request.authUser!.fpixel_uuid;
+
+      const invRes = await db.query<GuestInviteRow>(
+        `SELECT invite_id, world_id, host_fpixel_uuid, guest_fpixel_uuid, tunnel_token, status,
+                created_at, expires_at, consumed_at
+           FROM world_guest_invites
+          WHERE invite_id = ?
+          LIMIT 1`,
+        [inviteId],
+      );
+      const invite = extractRows<GuestInviteRow>(invRes)[0];
+      if (!invite) {
+        return reply.status(404).send({
+          error: "INVITE_NOT_FOUND",
+          message: "Guest invite not found",
+        });
+      }
+      if (invite.guest_fpixel_uuid !== guestUuid) {
+        return reply.status(403).send({
+          error: "FORBIDDEN",
+          message: "This guest invite is for a different player",
+        });
+      }
+      if (invite.status !== "pending") {
+        return reply.status(410).send({
+          error: "INVITE_ALREADY_USED",
+          message: "This one-time guest invite has already been used or revoked",
+        });
+      }
+      if (new Date(invite.expires_at).getTime() <= Date.now()) {
+        return reply.status(410).send({
+          error: "INVITE_EXPIRED",
+          message: "This guest invite has expired",
+        });
+      }
+
+      const [consumeHeader] = await db.execute(
+        `UPDATE world_guest_invites
+            SET status = 'consumed', consumed_at = CURRENT_TIMESTAMP(3)
+          WHERE invite_id = ? AND status = 'pending'`,
+        [inviteId],
+      );
+      if (consumeHeader.affectedRows === 0) {
+        return reply.status(410).send({
+          error: "INVITE_ALREADY_USED",
+          message: "This one-time guest invite has already been used or revoked",
+        });
+      }
+
+      const existing = await fetchRawWorldById(db, invite.world_id);
+      if (!existing) {
+        return reply.status(404).send({
+          error: "WORLD_NOT_FOUND",
+          message: "Target world no longer exists",
+        });
+      }
+
+      const authHeader =
+        typeof request.headers.authorization === "string"
+          ? request.headers.authorization
+          : undefined;
+      const engineResult = await notifyServerEngine(
+        serverEngineUrl,
+        `/worlds/${encodeURIComponent(existing.world_id)}/join`,
+        authHeader,
+        { guest_tunnel: true },
+      );
+
+      const connectHost =
+        typeof engineResult.data?.connect_host === "string"
+          ? engineResult.data.connect_host
+          : existing.connect_host;
+      const connectPort =
+        typeof engineResult.data?.connect_port === "number" &&
+        Number.isFinite(engineResult.data.connect_port) &&
+        engineResult.data.connect_port > 0
+          ? engineResult.data.connect_port
+          : existing.connect_port;
+      const containerId =
+        typeof engineResult.data?.container_id === "string"
+          ? engineResult.data.container_id
+          : existing.container_id;
+      const containerName =
+        typeof engineResult.data?.container_name === "string"
+          ? engineResult.data.container_name
+          : `fpixel-world-${existing.world_id}`;
+      const connectAddress = formatConnectAddress(connectHost, connectPort);
+
+      await db.execute(
+        `UPDATE cloud_worlds
+            SET state = 'active',
+                connect_host = ?,
+                connect_port = ?,
+                container_id = ?,
+                last_active_at = CURRENT_TIMESTAMP(3)
+          WHERE world_id = ?`,
+        [connectHost, connectPort, containerId, existing.world_id],
+      );
+
+      if (connectHost && connectPort) {
+        await redis.set(
+          endpointRedisKey(existing.world_id),
+          JSON.stringify({
+            connect_host: connectHost,
+            connect_port: connectPort,
+            connect_address: connectAddress,
+            container_id: containerId,
+          }),
+          "EX",
+          ENDPOINT_REDIS_TTL_SECONDS,
+        );
+      }
+
+      let proxyTransferred = false;
+      if (velocityProxy.controlUrl) {
+        if (existing.state !== "active") {
+          await waitForMinecraftSlp(containerName, 25565, 60_000);
+        }
+        const transferRes = await notifyVelocityProxy(velocityProxy, "/internal/players/transfer", {
+          fpixel_uuid: guestUuid,
+          username: request.authUser!.username,
+          world_id: existing.world_id,
+          host: containerName,
+          port: 25565,
+        });
+        proxyTransferred = transferRes.ok && transferRes.data?.transferred === true;
+      }
+
+      const refreshed = (await fetchRawWorldById(db, existing.world_id)) ?? {
+        ...existing,
+        state: "active" as const,
+        connect_host: connectHost,
+        connect_port: connectPort,
+        connect_address: connectAddress,
+        container_id: containerId,
+        last_active_at: new Date().toISOString(),
+      };
+      const [updated] = await enrichWorlds(db, redis, [refreshed]);
+
+      return reply.status(200).send({
+        world: updated,
+        invite_id: inviteId,
+        tunnel_consumed: true,
+        proxy_address: velocityProxy.publicAddress || null,
+        proxy_transferred: proxyTransferred,
+      });
+    },
+  );
+
+  app.post(
+    "/guest-invites/:inviteId/revoke",
+    { preHandler: authenticate },
+    async (request, reply) => {
+      const { inviteId } = request.params as { inviteId: string };
+      const myUuid = request.authUser!.fpixel_uuid;
+
+      const invRes = await db.query<GuestInviteRow>(
+        `SELECT invite_id, world_id, host_fpixel_uuid, guest_fpixel_uuid, tunnel_token, status,
+                created_at, expires_at, consumed_at
+           FROM world_guest_invites
+          WHERE invite_id = ?
+          LIMIT 1`,
+        [inviteId],
+      );
+      const invite = extractRows<GuestInviteRow>(invRes)[0];
+      if (!invite) {
+        return reply.status(404).send({
+          error: "INVITE_NOT_FOUND",
+          message: "Guest invite not found",
+        });
+      }
+      if (invite.host_fpixel_uuid !== myUuid && invite.guest_fpixel_uuid !== myUuid) {
+        return reply.status(403).send({
+          error: "FORBIDDEN",
+          message: "You cannot revoke this guest invite",
+        });
+      }
+
+      await db.execute(
+        `UPDATE world_guest_invites SET status = 'revoked' WHERE invite_id = ?`,
+        [inviteId],
+      );
+      return reply.status(200).send({
+        invite_id: inviteId,
+        status: "revoked",
+      });
+    },
+  );
 
   app.post("/cloud-worlds/:worldId/start", { preHandler: authenticate }, async (request, reply) => {
     const { worldId } = request.params as { worldId: string };
