@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { DatabasePool } from "../../db/mariadb.js";
 import type { RedisClient } from "../../db/redis.js";
+import type { PlayerPresence, PresenceStore } from "../presence/presence.service.js";
 
 const PARTY_TTL_SECONDS = 6 * 60 * 60; // 6 hours
 const MAX_PARTY_SIZE = 8;
@@ -34,6 +35,7 @@ export interface PartyMemberView {
   rank_weight: number | null;
   migrated: boolean;
   is_leader: boolean;
+  presence?: PlayerPresence;
 }
 
 export interface PartyInviteView {
@@ -139,6 +141,7 @@ export function registerPartyRoutes(
   db: DatabasePool,
   redis: RedisClient | undefined,
   authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>,
+  presenceStore?: PresenceStore,
 ): void {
   // In-memory fallback only if Redis is absent (e.g. unit tests without Redis)
   const memoryStore = new Map<string, string>();
@@ -239,6 +242,9 @@ export function registerPartyRoutes(
     if (!party) return null;
     const allUuids = [...party.member_uuids, ...party.invited_uuids];
     const lookup = await lookupUsers(db, allUuids);
+    const presenceMap = presenceStore
+      ? await presenceStore.getPresenceMany(party.member_uuids)
+      : undefined;
 
     const members: PartyMemberView[] = party.member_uuids.map((uuid) => {
       const u = lookup.get(uuid);
@@ -250,6 +256,7 @@ export function registerPartyRoutes(
           u?.rank_weight !== null && u?.rank_weight !== undefined ? Number(u.rank_weight) : null,
         migrated: isMigrated(u),
         is_leader: uuid === party.leader_uuid,
+        ...(presenceMap ? { presence: presenceMap.get(uuid) } : {}),
       };
     });
 

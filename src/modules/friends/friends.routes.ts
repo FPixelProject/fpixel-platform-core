@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { DatabasePool } from "../../db/mariadb.js";
+import type { PlayerPresence, PresenceStore } from "../presence/presence.service.js";
 
 export type FriendshipStatus = "pending" | "accepted" | "declined";
 
@@ -29,6 +30,7 @@ export interface FriendEntry {
   rank_weight: number | null;
   migrated: boolean;
   status: FriendshipStatus;
+  presence?: PlayerPresence;
   created_at: string;
   updated_at: string;
 }
@@ -117,6 +119,7 @@ export function registerFriendsRoutes(
   app: FastifyInstance,
   db: DatabasePool,
   authenticate: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>,
+  presenceStore?: PresenceStore,
 ): void {
   app.get("/friends", { preHandler: authenticate }, async (request, reply) => {
     const me = request.authUser!.fpixel_uuid;
@@ -134,6 +137,9 @@ export function registerFriendsRoutes(
       r.requester_fpixel_uuid === me ? r.addressee_fpixel_uuid : r.requester_fpixel_uuid,
     );
     const lookup = await lookupUsers(db, otherUuids);
+    const presenceMap = presenceStore
+      ? await presenceStore.getPresenceMany(otherUuids)
+      : undefined;
 
     const friends: FriendEntry[] = [];
     const incoming: FriendEntry[] = [];
@@ -144,6 +150,9 @@ export function registerFriendsRoutes(
         row.requester_fpixel_uuid === me ? row.addressee_fpixel_uuid : row.requester_fpixel_uuid;
       const entry = buildEntry(row, otherUuid, lookup);
       if (row.status === "accepted") {
+        if (presenceMap) {
+          entry.presence = presenceMap.get(otherUuid);
+        }
         friends.push(entry);
       } else if (row.addressee_fpixel_uuid === me) {
         incoming.push(entry);
