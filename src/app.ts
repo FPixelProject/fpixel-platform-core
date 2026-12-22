@@ -8,6 +8,7 @@ import { createAuthenticateGuard } from "./middleware/authenticate.js";
 import { registerAuthRoutes } from "./modules/auth/auth.routes.js";
 import { AuthService } from "./modules/auth/auth.service.js";
 import { registerFriendsRoutes } from "./modules/friends/friends.routes.js";
+import { registerPartyRoutes } from "./modules/party/party.routes.js";
 import { GitMapPackagePublisher } from "./modules/maps/map-publisher.js";
 import { registerMapsRoutes } from "./modules/maps/maps.routes.js";
 import { registerPreferencesRoutes } from "./modules/preferences/preferences.routes.js";
@@ -115,6 +116,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     deps.config.velocityProxy,
   );
   registerFriendsRoutes(app, deps.db, authenticate);
+  registerPartyRoutes(app, deps.db, deps.redis, authenticate);
   const mapPublisher = deps.config.playerMaps.repoDir
     ? new GitMapPackagePublisher({
         repoDir: deps.config.playerMaps.repoDir,
