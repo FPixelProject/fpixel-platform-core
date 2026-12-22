@@ -59,6 +59,25 @@ describe("party system API", () => {
       assert.equal(emptyRes.json().party, null);
       assert.deepEqual(emptyRes.json().incoming_invites, []);
 
+      // Inviting an offline player is rejected
+      const offlineInvRes = await app.inject({
+        method: "POST",
+        url: "/party/invite",
+        headers: headersA,
+        payload: { target_uuid: userB.account.fpixel_uuid },
+      });
+      assert.equal(offlineInvRes.statusCode, 409);
+      assert.equal(offlineInvRes.json().error, "PLAYER_OFFLINE");
+
+      // B comes online
+      const onlineRes = await app.inject({
+        method: "POST",
+        url: "/me/presence",
+        headers: headersB,
+        payload: { status: "online", activity_kind: "launcher" },
+      });
+      assert.equal(onlineRes.statusCode, 200);
+
       // Invite B creates a party led by A
       const invRes = await app.inject({
         method: "POST",

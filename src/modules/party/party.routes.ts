@@ -371,6 +371,16 @@ export function registerPartyRoutes(
       });
     }
 
+    if (presenceStore) {
+      const targetPresence = await presenceStore.getPresence(target.fpixel_uuid);
+      if (!targetPresence.online) {
+        return reply.status(409).send({
+          error: "PLAYER_OFFLINE",
+          message: "That player is currently offline and cannot be invited to a party.",
+        });
+      }
+    }
+
     let party = await getUserParty(callerUuid);
     if (!party) {
       const now = new Date().toISOString();
