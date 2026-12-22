@@ -9,6 +9,7 @@ import type {
 import type { DatabasePool } from "../../db/mariadb.js";
 import type { RedisClient } from "../../db/redis.js";
 import { verifyPassword } from "../../security/password.js";
+import type { JwtService } from "../../security/jwt.js";
 import type { RedisRateLimiter } from "../../security/rate-limit.js";
 import type { YggdrasilKeyPair } from "../../security/yggdrasil-keys.js";
 import type { AccountRow } from "../auth/auth.service.js";
@@ -63,6 +64,7 @@ export class YggdrasilService {
     private readonly rateLimiter: RedisRateLimiter,
     private readonly validators: ContractValidators,
     private readonly skinsService?: SkinsService,
+    private readonly jwtService?: JwtService,
   ) {}
 
   getMetadata() {
@@ -238,7 +240,25 @@ export class YggdrasilService {
       throw new YggdrasilError(403, "ForbiddenOperationException", "Invalid session join payload.");
     }
 
-    const session = await this.loadValidToken(accessToken);
+    let session = await this.loadValidToken(accessToken);
+    if (!session && this.jwtService) {
+      const claims = await this.jwtService.verifyAccessToken(accessToken);
+      if (claims?.sub) {
+        const [rows] = await this.db.query<Pick<AccountRow, "fpixel_uuid" | "username">>(
+          "SELECT fpixel_uuid, username FROM fpixel_accounts WHERE fpixel_uuid = ? LIMIT 1",
+          [claims.sub],
+        );
+        const account = rows[0];
+        if (account) {
+          session = {
+            accessToken,
+            clientToken: "fpixel-jwt",
+            fpixel_uuid: account.fpixel_uuid,
+            username: account.username,
+          };
+        }
+      }
+    }
     if (!session) {
       throw new YggdrasilError(403, "ForbiddenOperationException", "Invalid token.");
     }

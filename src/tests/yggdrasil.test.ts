@@ -139,3 +139,56 @@ test("Yggdrasil metadata, authserver lifecycle, session join/hasJoined, and sign
 
   await app.close();
 });
+
+test("Yggdrasil join/hasJoined accepts valid FPixel JWT access tokens and rejects forged tokens", async () => {
+  const { app } = await createTestApp();
+
+  const regRes = await app.inject({
+    method: "POST",
+    url: "/auth/register",
+    payload: {
+      username: "JwtYggUser",
+      email: "jwtygg@example.com",
+      password: "StrongPassword123!",
+      device_id: "device-jwt-1",
+      os: "macos",
+    },
+  });
+  assert.equal(regRes.statusCode, 201);
+  const regBody = regRes.json();
+  const compactUuid = regBody.account.fpixel_uuid.replace(/-/g, "").toLowerCase();
+
+  // Forged token must be rejected
+  const forgedJoin = await app.inject({
+    method: "POST",
+    url: "/sessionserver/session/minecraft/join",
+    payload: {
+      accessToken: "forged.jwt.token",
+      selectedProfile: compactUuid,
+      serverId: "server-hash-jwt-bad",
+    },
+  });
+  assert.equal(forgedJoin.statusCode, 403);
+
+  // Genuine FPixel JWT must succeed
+  const okJoin = await app.inject({
+    method: "POST",
+    url: "/sessionserver/session/minecraft/join",
+    payload: {
+      accessToken: regBody.session.access_token,
+      selectedProfile: compactUuid,
+      serverId: "server-hash-jwt-ok",
+    },
+  });
+  assert.equal(okJoin.statusCode, 204);
+
+  const hasJoined = await app.inject({
+    method: "GET",
+    url: "/sessionserver/session/minecraft/hasJoined?username=JwtYggUser&serverId=server-hash-jwt-ok",
+  });
+  assert.equal(hasJoined.statusCode, 200);
+  assert.equal(hasJoined.json().id, compactUuid);
+  assert.equal(hasJoined.json().name, "JwtYggUser");
+
+  await app.close();
+});

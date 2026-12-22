@@ -75,6 +75,7 @@ export function buildApp(deps: AppDependencies): FastifyInstance {
     rateLimiter,
     validators,
     skinsService,
+    jwtService,
   );
   const preferencesService = new PreferencesService(deps.db, validators);
   const v2ClaimService = new V2ClaimService(deps.db, validators);
