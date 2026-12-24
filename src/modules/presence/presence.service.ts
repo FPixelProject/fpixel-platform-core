@@ -21,7 +21,7 @@ export interface PresenceUpdateInput {
 }
 
 const PRESENCE_KEY_PREFIX = "fpixel:presence:";
-const PRESENCE_TTL_SECONDS = 45;
+const PRESENCE_TTL_SECONDS = 180;
 
 export function offlinePresence(): PlayerPresence {
   return {
