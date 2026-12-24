@@ -781,6 +781,13 @@ export function registerCloudWorldsRoutes(
       const expiresAt = new Date(now.getTime() + GUEST_INVITE_TTL_MS);
 
       await db.execute(
+        `UPDATE world_guest_invites
+            SET status = 'revoked'
+          WHERE world_id = ? AND guest_fpixel_uuid = ? AND status = 'pending'`,
+        [worldId, guest.fpixel_uuid],
+      );
+
+      await db.execute(
         `INSERT INTO world_guest_invites
            (invite_id, world_id, host_fpixel_uuid, guest_fpixel_uuid, tunnel_token, status, created_at, expires_at)
          VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
@@ -807,15 +814,16 @@ export function registerCloudWorldsRoutes(
 
   app.get("/guest-invites", { preHandler: authenticate }, async (request, reply) => {
     const myUuid = request.authUser!.fpixel_uuid;
+    const now = new Date();
     const result = await db.query<GuestInviteRow>(
       `SELECT invite_id, world_id, host_fpixel_uuid, guest_fpixel_uuid, tunnel_token, status,
               created_at, expires_at, consumed_at
          FROM world_guest_invites
         WHERE (guest_fpixel_uuid = ? OR host_fpixel_uuid = ?)
           AND status = 'pending'
-          AND expires_at > CURRENT_TIMESTAMP(3)
+          AND expires_at > ?
         ORDER BY created_at DESC`,
-      [myUuid, myUuid],
+      [myUuid, myUuid, now],
     );
     const rows = extractRows<GuestInviteRow>(result);
     const enriched = await enrichGuestInvites(db, rows);
