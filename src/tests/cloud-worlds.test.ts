@@ -229,13 +229,56 @@ describe("cloud-worlds REST endpoints", () => {
         method: "PATCH",
         url: `/cloud-worlds/${worldId}`,
         headers: { authorization: `Bearer ${owner.session.access_token}` },
-        payload: { idle_sleep_seconds: 900 },
+        payload: {
+          idle_sleep_seconds: 900,
+          settings: { gamemode: "Survival", pvp: true },
+        },
       });
       assert.equal(ownerPatch.statusCode, 200);
       assert.equal(
         (ownerPatch.json() as { world: { idle_sleep_seconds: number } }).world.idle_sleep_seconds,
         900,
       );
+
+      // Owner can add/remove world packages without erasing existing gamerules
+      const addPkgRes = await app.inject({
+        method: "PATCH",
+        url: `/cloud-worlds/${worldId}`,
+        headers: { authorization: `Bearer ${owner.session.access_token}` },
+        payload: {
+          settings: { packages: ["villager-news", "Villager-News", "bad id!"] },
+        },
+      });
+      assert.equal(addPkgRes.statusCode, 200);
+      const addPkgBody = addPkgRes.json() as {
+        world: { settings: { gamemode?: string; pvp?: boolean; packages?: string[] } };
+      };
+      assert.equal(addPkgBody.world.settings.gamemode, "Survival");
+      assert.equal(addPkgBody.world.settings.pvp, true);
+      assert.deepEqual(addPkgBody.world.settings.packages, ["villager-news"]);
+
+      // Member CANNOT change packages either (403)
+      const memberPkgRes = await app.inject({
+        method: "PATCH",
+        url: `/cloud-worlds/${worldId}`,
+        headers: { authorization: `Bearer ${member.session.access_token}` },
+        payload: { settings: { packages: [] } },
+      });
+      assert.equal(memberPkgRes.statusCode, 403);
+
+      // Owner can remove world packages cleanly
+      const removePkgRes = await app.inject({
+        method: "PATCH",
+        url: `/cloud-worlds/${worldId}`,
+        headers: { authorization: `Bearer ${owner.session.access_token}` },
+        payload: { settings: { packages: [] } },
+      });
+      assert.equal(removePkgRes.statusCode, 200);
+      const removePkgBody = removePkgRes.json() as {
+        world: { settings: { gamemode?: string; packages?: string[] } };
+      };
+      assert.equal(removePkgBody.world.settings.gamemode, "Survival");
+      assert.deepEqual(removePkgBody.world.settings.packages, []);
     } finally {
       await app.close();
     }

@@ -37,6 +37,7 @@ export interface WorldSettingsPayload {
   keep_inventory?: boolean;
   mob_griefing?: boolean;
   daylight_cycle?: boolean;
+  packages?: string[];
 }
 
 interface CloudWorldRow {
@@ -177,6 +178,19 @@ function parseSettings(raw: string | WorldSettingsPayload | null | undefined): W
       return null;
     }
     const obj = parsed as Record<string, unknown>;
+    let packages: string[] | undefined;
+    if (Array.isArray(obj.packages)) {
+      const seen = new Set<string>();
+      for (const entry of obj.packages) {
+        if (typeof entry !== "string") continue;
+        const cleaned = entry.trim().toLowerCase();
+        if (/^[a-z0-9][a-z0-9_-]{1,63}$/.test(cleaned) && !seen.has(cleaned)) {
+          seen.add(cleaned);
+          if (seen.size >= 32) break;
+        }
+      }
+      packages = Array.from(seen);
+    }
     return {
       ...(typeof obj.gamemode === "string" ? { gamemode: obj.gamemode } : {}),
       ...(typeof obj.difficulty === "string" ? { difficulty: obj.difficulty } : {}),
@@ -184,6 +198,7 @@ function parseSettings(raw: string | WorldSettingsPayload | null | undefined): W
       ...(typeof obj.keep_inventory === "boolean" ? { keep_inventory: obj.keep_inventory } : {}),
       ...(typeof obj.mob_griefing === "boolean" ? { mob_griefing: obj.mob_griefing } : {}),
       ...(typeof obj.daylight_cycle === "boolean" ? { daylight_cycle: obj.daylight_cycle } : {}),
+      ...(packages !== undefined ? { packages } : {}),
     };
   } catch {
     return null;
@@ -1289,9 +1304,18 @@ export function registerCloudWorldsRoutes(
     }
 
     if (body.settings !== undefined) {
-      const settingsObj = parseSettings(body.settings as WorldSettingsPayload | null);
-      setClauses.push("settings_json = ?");
-      values.push(settingsObj ? JSON.stringify(settingsObj) : null);
+      if (body.settings === null) {
+        setClauses.push("settings_json = ?");
+        values.push(null);
+      } else {
+        const incoming = parseSettings(body.settings as WorldSettingsPayload);
+        const merged: WorldSettingsPayload = {
+          ...(existing.settings ?? {}),
+          ...(incoming ?? {}),
+        };
+        setClauses.push("settings_json = ?");
+        values.push(Object.keys(merged).length > 0 ? JSON.stringify(merged) : null);
+      }
     }
 
     if (setClauses.length > 0) {
